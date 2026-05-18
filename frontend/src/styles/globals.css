@@ -1,0 +1,48 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 222 47% 5%;
+    --foreground: 180 31% 95%;
+    --card: 222 39% 8%;
+    --card-foreground: 180 31% 95%;
+    --popover: 222 39% 8%;
+    --popover-foreground: 180 31% 95%;
+    --primary: 172 84% 52%;
+    --primary-foreground: 222 47% 5%;
+    --secondary: 217 29% 16%;
+    --secondary-foreground: 180 31% 95%;
+    --muted: 217 29% 14%;
+    --muted-foreground: 215 20% 68%;
+    --accent: 142 70% 45%;
+    --accent-foreground: 222 47% 5%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 180 31% 95%;
+    --border: 217 26% 19%;
+    --input: 217 26% 19%;
+    --ring: 172 84% 52%;
+    --radius: 0.5rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply min-h-screen bg-background text-foreground antialiased;
+    background:
+      radial-gradient(circle at top left, rgba(20, 184, 166, 0.18), transparent 34rem),
+      linear-gradient(135deg, #020617 0%, #07111f 45%, #031510 100%);
+  }
+}
+
+@layer utilities {
+  .grid-mask {
+    background-image:
+      linear-gradient(rgba(45, 212, 191, 0.08) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(45, 212, 191, 0.08) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+}

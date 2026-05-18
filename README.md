@@ -1,0 +1,134 @@
+# SecuScan AI
+
+SecuScan AI is a modern cybersecurity SaaS scaffold with an authenticated dashboard, FastAPI backend, safe passive scanning modules, Docker services, environment templates, and clean project setup.
+
+## Stack
+
+- Frontend: Next.js
+- Backend: FastAPI
+- Database: PostgreSQL
+- Queue: Redis + Celery
+- Runtime: Docker Compose
+
+## Repository Layout
+
+```text
+.
+|-- backend/              # FastAPI API, Celery worker, database setup
+|-- frontend/             # Next.js application shell
+|-- infra/                # Infrastructure notes and future deployment assets
+|-- docs/                 # Architecture and project documentation
+|-- docker-compose.yml    # Local service orchestration
+|-- .env.example          # Root environment template used by Docker Compose
+`-- README.md
+```
+
+## Quick Start
+
+1. Copy the root environment file:
+
+```bash
+cp .env.example .env
+```
+
+2. Start the platform:
+
+```bash
+docker compose up --build
+```
+
+To include OWASP ZAP for passive alert collection:
+
+```bash
+docker compose --profile security-tools up --build
+```
+
+3. Open the services:
+
+- Frontend: http://localhost:3000
+- Backend API: http://localhost:8000
+- Backend docs: http://localhost:8000/docs
+- PostgreSQL: localhost:5432
+- Redis: localhost:6379
+
+## Local Development
+
+Backend:
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Worker:
+
+```bash
+cd backend
+celery -A app.worker.celery_app.celery_app worker --loglevel=info
+```
+
+## Current Scope
+
+Created:
+
+- Monorepo folder structure
+- FastAPI backend with async REST structure
+- JWT authentication and password hashing
+- PostgreSQL-backed user and scan models
+- Authenticated scan record endpoints
+- Safe passive scanning modules
+- Optional OWASP ZAP passive-alert integration
+- Next.js frontend dashboard
+- TailwindCSS and shadcn/ui-style component setup
+- Login/register page
+- Authenticated dashboard with scan submission and scan history
+- Celery worker shell
+- PostgreSQL and Redis Docker services
+- Environment variable templates
+- Architecture documentation
+
+Not created:
+
+- Asset inventory workflows
+- Billing
+- Tenant management
+- Production deployment manifests
+- Active scanners, exploitation, brute force, fuzzing, malware, persistence, credential access, destructive checks, or denial-of-service checks
+
+## Backend API
+
+Base path: `/api/v1`
+
+- `GET /health`
+- `POST /auth/register`
+- `POST /auth/login`
+- `GET /users/me`
+- `POST /scans`
+- `GET /scans`
+- `GET /scans/{scan_id}`
+- `POST /scans/{scan_id}/run-safe`
+
+Safe scan modules currently include HTTP header analysis, SSL/TLS analysis, DNS analysis, technology fingerprinting, passive vulnerability summarization, and optional OWASP ZAP passive-alert collection. They do not perform malware activity, persistence, credential theft, destructive exploitation, or denial of service.
+
+## Frontend Routes
+
+- `/login`: sign in or create an account
+- `/dashboard`: authenticated cybersecurity dashboard
+
+The dashboard stores the JWT in browser local storage for local development and sends it as a bearer token to the FastAPI backend.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Folder Structure](docs/FOLDER_STRUCTURE.md)
