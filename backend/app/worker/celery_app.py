@@ -1,6 +1,14 @@
+from datetime import UTC, datetime, timedelta
+import asyncio
+
 from celery import Celery
+from sqlalchemy import select
 
 from app.core.config import settings
+from app.db.session import AsyncSessionLocal
+from app.models.scan import Scan, ScanSchedule, ScanStatus
+from app.modules.scans.runner import run_safe_passive_scan
+from app.services.notifications import scan_completed_body, send_email
 
 
 celery_app = Celery(
@@ -11,3 +19,84 @@ celery_app = Celery(
 
 celery_app.conf.task_routes = {}
 
+celery_app.conf.beat_schedule = {
+    "check-recurring-scans-every-hour": {
+        "task": "app.worker.celery_app.enqueue_due_scan_schedules",
+        "schedule": 3600.0,
+    }
+}
+
+
+@celery_app.task(name="app.worker.celery_app.send_scan_completed_email")
+def send_scan_completed_email(
+    to_email: str,
+    scan_name: str,
+    target: str,
+    score: int | None,
+    risk_level: str | None,
+) -> None:
+    send_email(
+        to_email,
+        "SecuScan AI scan completed",
+        scan_completed_body(scan_name, target, score, risk_level),
+    )
+
+
+@celery_app.task(name="app.worker.celery_app.enqueue_due_scan_schedules")
+def enqueue_due_scan_schedules() -> dict[str, int | str]:
+    return asyncio.run(_run_due_scan_schedules())
+
+
+async def _run_due_scan_schedules() -> dict[str, int | str]:
+    now = datetime.now(UTC)
+    created = 0
+    failed = 0
+
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(ScanSchedule).where(
+                ScanSchedule.is_active.is_(True),
+                ScanSchedule.next_run_at <= now,
+            )
+        )
+        schedules = list(result.scalars().all())
+
+        for schedule in schedules:
+            scan = Scan(
+                name=f"{schedule.name} scheduled run",
+                target=schedule.target,
+                description=f"Automated {schedule.frequency} passive scan.",
+                status=ScanStatus.running,
+                owner_id=schedule.owner_id,
+                organization_id=schedule.organization_id,
+            )
+            db.add(scan)
+            await db.flush()
+
+            try:
+                results = await run_safe_passive_scan(schedule.target)
+                score = results.get("security_score", {}) if isinstance(results, dict) else {}
+                scan.results = results
+                scan.status = ScanStatus.completed
+                scan.score = score.get("score") if isinstance(score.get("score"), int) else None
+                scan.grade = str(score.get("grade")) if score.get("grade") else None
+                scan.risk_level = str(score.get("risk_level")) if score.get("risk_level") else None
+                created += 1
+            except Exception as exc:
+                scan.status = ScanStatus.failed
+                scan.error = str(exc)
+                failed += 1
+
+            schedule.next_run_at = now + _frequency_delta(schedule.frequency)
+
+        await db.commit()
+
+    return {"status": "ok", "created": created, "failed": failed}
+
+
+def _frequency_delta(frequency: str) -> timedelta:
+    if frequency == "daily":
+        return timedelta(days=1)
+    if frequency == "monthly":
+        return timedelta(days=30)
+    return timedelta(days=7)

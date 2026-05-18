@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.deps import get_db
+from app.api.v1.routes import scans as scan_routes
 from app.db.base import Base
 from app.main import app
 
@@ -99,3 +100,84 @@ async def test_login_rejects_bad_password(client: AsyncClient) -> None:
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
     assert login_response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_run_safe_scan_persists_and_returns_results(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    email = f"analyst-{uuid4().hex}@example.com"
+    password = "CorrectHorseBatteryStaple42"
+    expected_results = {
+        "target": {"url": "https://example.com"},
+        "scan_type": "safe_passive",
+        "modules": [{"module": "headers", "status": "completed"}],
+        "summary": {"findings_count": 0, "highest_severity": "info"},
+    }
+
+    async def fake_safe_scan(target: str) -> dict:
+        assert target == "https://example.com"
+        return expected_results
+
+    monkeypatch.setattr(scan_routes, "run_safe_passive_scan", fake_safe_scan)
+
+    await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": password,
+            "full_name": "Security Analyst",
+        },
+    )
+    login_response = await client.post(
+        "/api/v1/auth/login",
+        data={"username": email, "password": password},
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    token = login_response.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    create_response = await client.post(
+        "/api/v1/scans",
+        json={"name": "Passive scan", "target": "https://example.com"},
+        headers=headers,
+    )
+    assert create_response.status_code == 201
+    scan_id = create_response.json()["id"]
+
+    run_response = await client.post(f"/api/v1/scans/{scan_id}/run-safe", headers=headers)
+    assert run_response.status_code == 200
+    run_body = run_response.json()
+    assert run_body["results"] == expected_results
+    assert run_body["scan"]["status"] == "completed"
+    assert run_body["scan"]["results"] == expected_results
+
+    get_response = await client.get(f"/api/v1/scans/{scan_id}", headers=headers)
+    assert get_response.status_code == 200
+    assert get_response.json()["results"] == expected_results
+
+    list_response = await client.get("/api/v1/scans", headers=headers)
+    assert list_response.status_code == 200
+    assert list_response.json()[0]["results"] == expected_results
+
+    pdf_response = await client.get(f"/api/v1/scans/{scan_id}/report.pdf", headers=headers)
+    assert pdf_response.status_code == 200
+    assert pdf_response.headers["content-type"] == "application/pdf"
+    assert pdf_response.content.startswith(b"%PDF")
+
+    schedule_response = await client.post(
+        "/api/v1/scans/schedules",
+        json={
+            "name": "Weekly passive review",
+            "target": "https://example.com",
+            "frequency": "weekly",
+        },
+        headers=headers,
+    )
+    assert schedule_response.status_code == 201
+    assert schedule_response.json()["frequency"] == "weekly"
+
+    schedules_response = await client.get("/api/v1/scans/schedules", headers=headers)
+    assert schedules_response.status_code == 200
+    assert schedules_response.json()[0]["target"] == "https://example.com"

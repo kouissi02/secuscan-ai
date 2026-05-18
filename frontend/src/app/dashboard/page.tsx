@@ -1,28 +1,61 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { motion } from "framer-motion";
 import {
   Activity,
-  ClipboardList,
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  ChevronDown,
+  Clipboard,
+  Download,
+  Eye,
+  Filter,
+  Globe2,
+  LayoutDashboard,
+  LockKeyhole,
   LogOut,
+  Menu,
+  Network,
   Radar,
   RefreshCw,
+  Search,
+  Shield,
   ShieldAlert,
   ShieldCheck,
-  TerminalSquare,
+  Sparkles,
+  X,
   type LucideIcon,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import {
   clearToken,
   createScan,
+  createSchedule,
+  downloadScanReport,
   getCurrentUser,
   getScans,
+  getSchedules,
   getStoredToken,
   runSafeScan,
 } from "@/lib/api";
-import type { Scan, ScanStatus, User } from "@/types/api";
+import type { Finding, Scan, ScanSchedule, ScanStatus, User } from "@/types/api";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,16 +67,27 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+
+type Severity = "critical" | "high" | "medium" | "low" | "info";
+type SortKey = "newest" | "score" | "severity" | "status";
+type Frequency = "daily" | "weekly" | "monthly";
+
+const severityOrder: Record<Severity, number> = {
+  critical: 5,
+  high: 4,
+  medium: 3,
+  low: 2,
+  info: 1,
+};
+
+const severityVariant: Record<Severity, BadgeProps["variant"]> = {
+  critical: "danger",
+  high: "danger",
+  medium: "warning",
+  low: "secondary",
+  info: "outline",
+};
 
 const statusVariant: Record<ScanStatus, BadgeProps["variant"]> = {
   pending: "warning",
@@ -54,64 +98,75 @@ const statusVariant: Record<ScanStatus, BadgeProps["variant"]> = {
   canceled: "outline",
 };
 
+const chartColors = ["#ef4444", "#f97316", "#f59e0b", "#14b8a6", "#94a3b8"];
+const pageSize = 6;
+
 export default function DashboardPage() {
   const router = useRouter();
-  const [token, setToken] = useState<string | null>(null);
+  const [token] = useState<string | null>(() => getStoredToken());
   const [user, setUser] = useState<User | null>(null);
   const [scans, setScans] = useState<Scan[]>([]);
+  const [schedules, setSchedules] = useState<ScanSchedule[]>([]);
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
   const [description, setDescription] = useState("");
+  const [scheduleName, setScheduleName] = useState("");
+  const [scheduleTarget, setScheduleTarget] = useState("");
+  const [frequency, setFrequency] = useState<Frequency>("weekly");
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | ScanStatus>("all");
+  const [severityFilter, setSeverityFilter] = useState<"all" | Severity>("all");
+  const [sortKey, setSortKey] = useState<SortKey>("newest");
+  const [page, setPage] = useState(1);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [expandedScanId, setExpandedScanId] = useState<string | null>(null);
+  const [copiedScanId, setCopiedScanId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isScheduling, setIsScheduling] = useState(false);
   const [runningScanId, setRunningScanId] = useState<string | null>(null);
+  const [exportingScanId, setExportingScanId] = useState<string | null>(null);
 
-  const loadDashboard = useCallback(
-    async (activeToken: string) => {
-      setError("");
-      const [currentUser, scanHistory] = await Promise.all([
-        getCurrentUser(activeToken),
-        getScans(activeToken),
-      ]);
-      setUser(currentUser);
-      setScans(scanHistory);
-    },
-    [],
-  );
+  const loadDashboard = useCallback(async (activeToken: string) => {
+    setError("");
+    const [currentUser, scanHistory, scheduleHistory] = await Promise.all([
+      getCurrentUser(activeToken),
+      getScans(activeToken),
+      getSchedules(activeToken),
+    ]);
+    setUser(currentUser);
+    setScans(scanHistory);
+    setSchedules(scheduleHistory);
+  }, []);
 
   useEffect(() => {
-    const storedToken = getStoredToken();
-    if (!storedToken) {
+    if (!token) {
       router.replace("/login");
       return;
     }
 
-    setToken(storedToken);
-    loadDashboard(storedToken)
+    loadDashboard(token)
       .catch((err) => {
         clearToken();
         setError(err instanceof Error ? err.message : "Session expired");
         router.replace("/login");
       })
       .finally(() => setIsLoading(false));
-  }, [loadDashboard, router]);
+  }, [loadDashboard, router, token]);
 
-  const stats = useMemo(
-    () => ({
-      total: scans.length,
-      pending: scans.filter((scan) => scan.status === "pending").length,
-      active: scans.filter((scan) => ["queued", "running"].includes(scan.status)).length,
-    }),
-    [scans],
+  const analytics = useMemo(() => buildAnalytics(scans), [scans]);
+  const filteredScans = useMemo(
+    () => filterScans(scans, query, statusFilter, severityFilter, sortKey),
+    [query, scans, severityFilter, sortKey, statusFilter],
   );
+  const totalPages = Math.max(1, Math.ceil(filteredScans.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const visibleScans = filteredScans.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   async function handleCreateScan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!token) {
-      return;
-    }
-
+    if (!token) return;
     setError("");
     setIsSubmitting(true);
 
@@ -132,16 +187,31 @@ export default function DashboardPage() {
     }
   }
 
-  function handleLogout() {
-    clearToken();
-    router.replace("/login");
+  async function handleCreateSchedule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token) return;
+    setError("");
+    setIsScheduling(true);
+
+    try {
+      const schedule = await createSchedule(token, {
+        name: scheduleName,
+        target: scheduleTarget,
+        frequency,
+      });
+      setSchedules((current) => [schedule, ...current]);
+      setScheduleName("");
+      setScheduleTarget("");
+      setFrequency("weekly");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to create schedule");
+    } finally {
+      setIsScheduling(false);
+    }
   }
 
   async function handleRunSafeScan(scanId: string) {
-    if (!token) {
-      return;
-    }
-
+    if (!token) return;
     setError("");
     setRunningScanId(scanId);
     setScans((current) =>
@@ -155,6 +225,7 @@ export default function DashboardPage() {
       setScans((current) =>
         current.map((scan) => (scan.id === scanId ? response.scan : scan)),
       );
+      setExpandedScanId(scanId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Safe scan failed");
       await loadDashboard(token);
@@ -163,10 +234,43 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleExport(scan: Scan) {
+    if (!token) return;
+    setError("");
+    setExportingScanId(scan.id);
+    try {
+      const blob = await downloadScanReport(token, scan.id);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `secuscan-${scan.name.replace(/[^a-z0-9-]+/gi, "-").toLowerCase()}.pdf`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to export report");
+    } finally {
+      setExportingScanId(null);
+    }
+  }
+
+  async function handleCopy(scan: Scan) {
+    const results = getScanResults(scan);
+    if (!results) return;
+    await navigator.clipboard.writeText(JSON.stringify(results, null, 2));
+    setCopiedScanId(scan.id);
+    window.setTimeout(() => setCopiedScanId(null), 1600);
+  }
+
+  function handleLogout() {
+    clearToken();
+    router.replace("/login");
+  }
+
   if (isLoading) {
     return (
-      <main className="flex min-h-screen items-center justify-center">
-        <div className="flex items-center gap-3 text-muted-foreground">
+      <main className="flex min-h-screen items-center justify-center overflow-hidden px-6">
+        <div className="grid-mask fixed inset-0 opacity-40" />
+        <div className="relative flex items-center gap-3 rounded-lg border border-border bg-card/70 px-5 py-4 text-muted-foreground shadow-glow backdrop-blur">
           <RefreshCw className="h-4 w-4 animate-spin text-primary" />
           Loading security workspace
         </div>
@@ -175,202 +279,761 @@ export default function DashboardPage() {
   }
 
   return (
-    <main className="min-h-screen">
-      <div className="grid-mask fixed inset-0 opacity-50" />
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-col gap-6 px-5 py-6 lg:px-8">
-        <header className="flex flex-col gap-4 rounded-lg border border-border bg-card/70 p-4 backdrop-blur md:flex-row md:items-center md:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-md border border-primary/40 bg-primary/10 text-primary">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-primary">SecuScan AI</p>
-              <h1 className="text-xl font-semibold tracking-normal">
-                Cybersecurity dashboard
-              </h1>
-            </div>
+    <main className="min-h-screen overflow-x-hidden">
+      <div className="grid-mask fixed inset-0 opacity-40" />
+      <div className="fixed inset-0 bg-[radial-gradient(circle_at_20%_10%,rgba(20,184,166,0.18),transparent_28rem),radial-gradient(circle_at_90%_20%,rgba(99,102,241,0.14),transparent_24rem)]" />
+
+      {sidebarOpen ? (
+        <button
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Close navigation overlay"
+        />
+      ) : null}
+
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-72 max-w-[84vw] border-r border-border bg-background/90 p-4 shadow-2xl backdrop-blur-xl transition-transform lg:translate-x-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        <div className="flex items-center justify-between">
+          <Brand />
+          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSidebarOpen(false)}>
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+
+        <nav className="mt-8 space-y-2">
+          {[
+            ["Overview", LayoutDashboard],
+            ["Scan History", Radar],
+            ["Analytics", Activity],
+            ["Schedules", CalendarClock],
+            ["Reports", Download],
+          ].map(([label, Icon]) => (
+            <a
+              key={label as string}
+              href={`#${String(label).toLowerCase().replace(" ", "-")}`}
+              className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
+              onClick={() => setSidebarOpen(false)}
+            >
+              <Icon className="h-4 w-4" />
+              {label as string}
+            </a>
+          ))}
+        </nav>
+
+        <div className="mt-8 rounded-lg border border-border bg-card/60 p-4">
+          <p className="text-xs uppercase text-muted-foreground">Workspace</p>
+          <p className="mt-2 truncate text-sm font-medium">{user?.email}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Badge variant="outline">{user?.role ?? "owner"}</Badge>
+            <Badge variant="secondary">tenant isolated</Badge>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Badge variant="outline">{user?.email}</Badge>
-            <Button variant="outline" size="sm" onClick={() => token && loadDashboard(token)}>
-              <RefreshCw className="h-4 w-4" />
-              Refresh
-            </Button>
-            <Button variant="ghost" size="sm" onClick={handleLogout}>
-              <LogOut className="h-4 w-4" />
-              Logout
-            </Button>
+        </div>
+      </aside>
+
+      <div className="relative z-10 min-w-0 lg:pl-72">
+        <header className="sticky top-0 z-20 border-b border-border bg-background/72 backdrop-blur-xl">
+          <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <Button variant="outline" size="icon" className="lg:hidden" onClick={() => setSidebarOpen(true)}>
+                <Menu className="h-4 w-4" />
+              </Button>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase text-primary">Command center</p>
+                <h1 className="truncate text-lg font-semibold sm:text-xl">SecuScan AI dashboard</h1>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => token && loadDashboard(token)}>
+                <RefreshCw className="h-4 w-4" />
+                <span className="hidden sm:inline">Refresh</span>
+              </Button>
+              <Button variant="ghost" size="sm" onClick={handleLogout}>
+                <LogOut className="h-4 w-4" />
+                <span className="hidden sm:inline">Logout</span>
+              </Button>
+            </div>
           </div>
         </header>
 
-        {error ? (
-          <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-red-200">
-            {error}
-          </div>
-        ) : null}
+        <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
+          {error ? (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-red-200">
+              {error}
+            </div>
+          ) : null}
 
-        <section className="grid gap-4 md:grid-cols-3">
-          <MetricCard icon={ClipboardList} label="Total records" value={stats.total} />
-          <MetricCard icon={ShieldAlert} label="Pending review" value={stats.pending} />
-          <MetricCard icon={Activity} label="Active queue" value={stats.active} />
-        </section>
+          <section id="overview" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <MetricCard icon={ShieldCheck} label="Security score" value={`${analytics.averageScore}`} suffix="/100" />
+            <MetricCard icon={Clipboard} label="Total scans" value={analytics.totalScans} />
+            <MetricCard icon={ShieldAlert} label="Open findings" value={analytics.totalFindings} />
+            <MetricCard icon={CalendarClock} label="Schedules" value={schedules.length} />
+          </section>
 
-        <section className="grid gap-6 lg:grid-cols-[420px_1fr]">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Radar className="h-5 w-5 text-primary" />
-                <CardTitle>Submit scan record</CardTitle>
-              </div>
-              <CardDescription>
-                Create the scan request metadata. Scanner execution is not enabled yet.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form className="space-y-4" onSubmit={handleCreateScan}>
-                <div className="space-y-2">
-                  <Label htmlFor="scan-name">Scan name</Label>
-                  <Input
-                    id="scan-name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    placeholder="External attack surface review"
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="target">Target</Label>
-                  <Input
-                    id="target"
-                    value={target}
-                    onChange={(event) => setTarget(event.target.value)}
-                    placeholder="https://example.com or 10.0.0.0/24"
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="description">Description</Label>
-                  <Textarea
-                    id="description"
-                    value={description}
-                    onChange={(event) => setDescription(event.target.value)}
-                    placeholder="Scope notes, business owner, or approval reference"
-                  />
-                </div>
-                <Button className="w-full" disabled={isSubmitting}>
-                  <TerminalSquare className="h-4 w-4" />
-                  {isSubmitting ? "Creating record" : "Create scan record"}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between gap-3">
+          <section className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
+            <Card className="overflow-hidden">
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <CardTitle>Scan history</CardTitle>
-                  <CardDescription>
-                    Submitted records and lifecycle state.
-                  </CardDescription>
+                  <CardTitle>Risk analytics</CardTitle>
+                  <CardDescription>Trends, severity distribution, and recurring issue patterns.</CardDescription>
                 </div>
-                <Badge variant="secondary">{scans.length} records</Badge>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {scans.length === 0 ? (
-                <div className="rounded-md border border-dashed border-border bg-background/30 p-8 text-center">
-                  <p className="text-sm font-medium text-foreground">No scans submitted</p>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    Create a scan record to begin building the queue.
-                  </p>
+                <Badge variant={riskVariant(analytics.riskLevel)}>{analytics.riskLevel} risk</Badge>
+              </CardHeader>
+              <CardContent className="grid min-w-0 gap-6 lg:grid-cols-2">
+                <ChartPanel title="Scan activity">
+                  <ResponsiveContainer width="100%" height={230}>
+                    <AreaChart data={analytics.trends}>
+                      <defs>
+                        <linearGradient id="scanGradient" x1="0" x2="0" y1="0" y2="1">
+                          <stop offset="5%" stopColor="#14b8a6" stopOpacity={0.65} />
+                          <stop offset="95%" stopColor="#14b8a6" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid stroke="rgba(148,163,184,0.12)" vertical={false} />
+                      <XAxis dataKey="date" stroke="#94a3b8" fontSize={12} />
+                      <YAxis stroke="#94a3b8" fontSize={12} allowDecimals={false} />
+                      <Tooltip contentStyle={tooltipStyle} />
+                      <Area dataKey="scans" stroke="#14b8a6" fill="url(#scanGradient)" strokeWidth={2} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </ChartPanel>
+                <ChartPanel title="Severity mix">
+                  <ResponsiveContainer width="100%" height={230}>
+                    <PieChart>
+                      <Pie data={analytics.severityChart} dataKey="value" nameKey="name" innerRadius={58} outerRadius={88} paddingAngle={3}>
+                        {analytics.severityChart.map((entry, index) => (
+                          <Cell key={entry.name} fill={chartColors[index % chartColors.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip contentStyle={tooltipStyle} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </ChartPanel>
+                <ChartPanel title="Common issues">
+                  <ResponsiveContainer width="100%" height={230}>
+                    <BarChart data={analytics.commonIssues} layout="vertical" margin={{ left: 8, right: 10 }}>
+                      <CartesianGrid stroke="rgba(148,163,184,0.12)" horizontal={false} />
+                      <XAxis type="number" stroke="#94a3b8" fontSize={12} allowDecimals={false} />
+                      <YAxis type="category" dataKey="name" stroke="#94a3b8" fontSize={12} width={120} />
+                      <Tooltip contentStyle={tooltipStyle} />
+                      <Bar dataKey="count" fill="#2dd4bf" radius={[0, 6, 6, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </ChartPanel>
+                <div className="rounded-lg border border-border bg-background/30 p-4">
+                  <ScoreRing score={analytics.averageScore} grade={analytics.grade} />
                 </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Target</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Created</TableHead>
-                      <TableHead className="text-right">Action</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {scans.map((scan) => (
-                      <TableRow key={scan.id}>
-                        <TableCell>
-                          <div className="font-medium text-foreground">{scan.name}</div>
-                          {scan.description ? (
-                            <div className="mt-1 max-w-xs truncate text-xs text-muted-foreground">
-                              {scan.description}
-                            </div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
-                          {scan.target}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={statusVariant[scan.status]}>
-                            {scan.status}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {new Intl.DateTimeFormat(undefined, {
-                            dateStyle: "medium",
-                            timeStyle: "short",
-                          }).format(new Date(scan.created_at))}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleRunSafeScan(scan.id)}
-                            disabled={runningScanId === scan.id}
-                          >
-                            <Radar className="h-4 w-4" />
-                            {runningScanId === scan.id ? "Running" : "Run safe"}
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        </section>
+              </CardContent>
+            </Card>
 
-        <Separator />
-        <p className="pb-4 text-xs text-muted-foreground">
-          Scanner engines are intentionally not implemented. This dashboard
-          submits metadata to the secured FastAPI API only.
-        </p>
+            <div className="grid gap-6">
+              <ScanForm
+                name={name}
+                target={target}
+                description={description}
+                isSubmitting={isSubmitting}
+                onNameChange={setName}
+                onTargetChange={setTarget}
+                onDescriptionChange={setDescription}
+                onSubmit={handleCreateScan}
+              />
+              <ScheduleForm
+                name={scheduleName}
+                target={scheduleTarget}
+                frequency={frequency}
+                schedules={schedules}
+                isSubmitting={isScheduling}
+                onNameChange={setScheduleName}
+                onTargetChange={setScheduleTarget}
+                onFrequencyChange={setFrequency}
+                onSubmit={handleCreateSchedule}
+              />
+            </div>
+          </section>
+
+          <section id="scan-history" className="min-w-0">
+            <Card className="overflow-hidden">
+              <CardHeader className="space-y-4">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <CardTitle>Scan history</CardTitle>
+                    <CardDescription>Search, filter, export, and review passive scan findings.</CardDescription>
+                  </div>
+                  <Badge variant="secondary">{filteredScans.length} visible</Badge>
+                </div>
+                <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_160px_160px_160px]">
+                  <div className="relative min-w-0">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      className="pl-9"
+                      value={query}
+                      onChange={(event) => {
+                        setQuery(event.target.value);
+                        setPage(1);
+                      }}
+                      placeholder="Search domain, scan name, finding..."
+                    />
+                  </div>
+                  <SelectLike
+                    icon={Filter}
+                    value={statusFilter}
+                    onChange={(value) => {
+                      setStatusFilter(value as "all" | ScanStatus);
+                      setPage(1);
+                    }}
+                    options={["all", "pending", "running", "completed", "failed"]}
+                  />
+                  <SelectLike
+                    icon={ShieldAlert}
+                    value={severityFilter}
+                    onChange={(value) => {
+                      setSeverityFilter(value as "all" | Severity);
+                      setPage(1);
+                    }}
+                    options={["all", "critical", "high", "medium", "low", "info"]}
+                  />
+                  <SelectLike
+                    icon={ChevronDown}
+                    value={sortKey}
+                    onChange={(value) => {
+                      setSortKey(value as SortKey);
+                      setPage(1);
+                    }}
+                    options={["newest", "score", "severity", "status"]}
+                  />
+                </div>
+              </CardHeader>
+              <CardContent>
+                {visibleScans.length === 0 ? (
+                  <EmptyState />
+                ) : (
+                  <div className="grid min-w-0 gap-4">
+                    {visibleScans.map((scan, index) => (
+                      <motion.div
+                        key={scan.id}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: index * 0.03 }}
+                      >
+                        <ScanCard
+                          scan={scan}
+                          expanded={expandedScanId === scan.id}
+                          copied={copiedScanId === scan.id}
+                          running={runningScanId === scan.id}
+                          exporting={exportingScanId === scan.id}
+                          onToggle={() => setExpandedScanId(expandedScanId === scan.id ? null : scan.id)}
+                          onRun={() => handleRunSafeScan(scan.id)}
+                          onCopy={() => handleCopy(scan)}
+                          onExport={() => handleExport(scan)}
+                        />
+                      </motion.div>
+                    ))}
+                    <div className="flex flex-col items-center justify-between gap-3 pt-2 sm:flex-row">
+                      <p className="text-sm text-muted-foreground">
+                        Page {currentPage} of {totalPages}
+                      </p>
+                      <div className="flex gap-2">
+                        <Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>
+                          Previous
+                        </Button>
+                        <Button variant="outline" size="sm" disabled={page === totalPages} onClick={() => setPage((current) => Math.min(totalPages, current + 1))}>
+                          Next
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </section>
+        </div>
       </div>
     </main>
   );
 }
 
-function MetricCard({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: LucideIcon;
-  label: string;
-  value: number;
+function Brand() {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-primary/40 bg-primary/10 text-primary shadow-glow">
+        <ShieldCheck className="h-5 w-5" />
+      </div>
+      <div>
+        <p className="text-sm font-semibold text-primary">SecuScan AI</p>
+        <p className="text-xs text-muted-foreground">Passive security SaaS</p>
+      </div>
+    </div>
+  );
+}
+
+function ScanForm(props: {
+  name: string;
+  target: string;
+  description: string;
+  isSubmitting: boolean;
+  onNameChange: (value: string) => void;
+  onTargetChange: (value: string) => void;
+  onDescriptionChange: (value: string) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   return (
     <Card>
-      <CardContent className="flex items-center justify-between p-5">
-        <div>
-          <p className="text-sm text-muted-foreground">{label}</p>
-          <p className="mt-2 text-3xl font-semibold tracking-normal">{value}</p>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2"><Radar className="h-5 w-5 text-primary" />New safe scan</CardTitle>
+        <CardDescription>Run passive checks only: headers, TLS, DNS, metadata, email posture, and public signals.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form className="space-y-4" onSubmit={props.onSubmit}>
+          <Field id="scan-name" label="Scan name" value={props.name} onChange={props.onNameChange} placeholder="External attack surface review" />
+          <Field id="target" label="Target" value={props.target} onChange={props.onTargetChange} placeholder="https://example.com" />
+          <div className="space-y-2">
+            <Label htmlFor="description">Description</Label>
+            <Textarea id="description" value={props.description} onChange={(event) => props.onDescriptionChange(event.target.value)} placeholder="Scope notes, owner, approval reference" />
+          </div>
+          <Button className="w-full" disabled={props.isSubmitting}>
+            <Sparkles className="h-4 w-4" />
+            {props.isSubmitting ? "Creating" : "Create scan"}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ScheduleForm(props: {
+  name: string;
+  target: string;
+  frequency: Frequency;
+  schedules: ScanSchedule[];
+  isSubmitting: boolean;
+  onNameChange: (value: string) => void;
+  onTargetChange: (value: string) => void;
+  onFrequencyChange: (value: Frequency) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <Card id="schedules">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2"><CalendarClock className="h-5 w-5 text-primary" />Recurring scans</CardTitle>
+        <CardDescription>Daily, weekly, or monthly schedules backed by the API scheduler model.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form className="space-y-4" onSubmit={props.onSubmit}>
+          <Field id="schedule-name" label="Schedule name" value={props.name} onChange={props.onNameChange} placeholder="Weekly perimeter scan" />
+          <Field id="schedule-target" label="Target" value={props.target} onChange={props.onTargetChange} placeholder="https://example.com" />
+          <SelectLike icon={CalendarClock} value={props.frequency} onChange={(value) => props.onFrequencyChange(value as Frequency)} options={["daily", "weekly", "monthly"]} />
+          <Button className="w-full" variant="outline" disabled={props.isSubmitting}>
+            <CalendarClock className="h-4 w-4" />
+            {props.isSubmitting ? "Scheduling" : "Add schedule"}
+          </Button>
+        </form>
+        <div className="mt-4 space-y-2">
+          {props.schedules.slice(0, 3).map((schedule) => (
+            <div key={schedule.id} className="rounded-md border border-border bg-background/30 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium">{schedule.name}</span>
+                <Badge variant="outline">{schedule.frequency}</Badge>
+              </div>
+              <p className="mt-1 truncate text-muted-foreground">{schedule.target}</p>
+              <p className="mt-1 text-muted-foreground">Next: {schedule.next_run_at ? formatDate(schedule.next_run_at) : "not set"}</p>
+            </div>
+          ))}
         </div>
-        <div className="flex h-11 w-11 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary">
+      </CardContent>
+    </Card>
+  );
+}
+
+function Field(props: { id: string; label: string; value: string; placeholder: string; onChange: (value: string) => void }) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={props.id}>{props.label}</Label>
+      <Input id={props.id} value={props.value} onChange={(event) => props.onChange(event.target.value)} placeholder={props.placeholder} required />
+    </div>
+  );
+}
+
+function ScanCard(props: {
+  scan: Scan;
+  expanded: boolean;
+  copied: boolean;
+  running: boolean;
+  exporting: boolean;
+  onToggle: () => void;
+  onRun: () => void;
+  onCopy: () => void;
+  onExport: () => void;
+}) {
+  const results = getScanResults(props.scan);
+  const findings = getFindings(results);
+  const topSeverity = getTopSeverity(findings);
+  const score = props.scan.score ?? getScore(results);
+  const grade = props.scan.grade ?? getGrade(results);
+
+  return (
+    <div className="min-w-0 rounded-lg border border-border bg-card/70 p-4 shadow-sm backdrop-blur transition hover:border-primary/35 hover:shadow-glow">
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="min-w-0 truncate text-base font-semibold">{props.scan.name}</h3>
+            <Badge variant={statusVariant[props.scan.status]}>{props.scan.status}</Badge>
+            {topSeverity ? <Badge variant={severityVariant[topSeverity]}>{topSeverity}</Badge> : null}
+          </div>
+          <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{props.scan.target}</p>
+          <p className="mt-2 text-xs text-muted-foreground">{formatDate(props.scan.created_at)}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <ScorePill score={score} grade={grade} />
+          <Button variant="outline" size="sm" onClick={props.onToggle}>
+            <Eye className="h-4 w-4" />
+            {props.expanded ? "Hide" : "Details"}
+          </Button>
+          <Button variant="outline" size="sm" onClick={props.onRun} disabled={props.running}>
+            <Radar className="h-4 w-4" />
+            {props.running ? "Running" : "Run safe"}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={props.onCopy} disabled={!results}>
+            <Clipboard className="h-4 w-4" />
+            {props.copied ? "Copied" : "Copy"}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={props.onExport} disabled={!results || props.exporting}>
+            <Download className="h-4 w-4" />
+            {props.exporting ? "Exporting" : "PDF"}
+          </Button>
+        </div>
+      </div>
+      {props.expanded ? (
+        <div className="mt-4">
+          {results ? <ScanResults results={results} findings={findings} /> : <EmptyInline />}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ScanResults({ results, findings }: { results: Record<string, unknown>; findings: Finding[] }) {
+  const modules = getModules(results);
+  const sections = [
+    ["SSL/TLS", "ssl_analysis", LockKeyhole],
+    ["HTTP Headers", "http_headers", Shield],
+    ["Browser Security", "browser_security", ShieldAlert],
+    ["DNS", "dns_analysis", Globe2],
+    ["Email Security", "email_security", Network],
+    ["Technologies", "technology_fingerprinting", Sparkles],
+    ["Public Metadata", "public_metadata", Activity],
+    ["Vulnerabilities", "passive_vulnerability_analysis", AlertTriangle],
+  ] as const;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {(["critical", "high", "medium", "low", "info"] as Severity[]).map((severity) => (
+          <div key={severity} className="rounded-md border border-border bg-background/30 p-3">
+            <p className="text-xs capitalize text-muted-foreground">{severity}</p>
+            <p className="mt-1 text-2xl font-semibold">{findings.filter((finding) => finding.severity === severity).length}</p>
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-3 xl:grid-cols-2">
+        {sections.map(([title, moduleName, Icon]) => (
+          <ResultSection key={moduleName} title={title} icon={Icon} module={modules.find((item) => item.module === moduleName)} />
+        ))}
+      </div>
+      <details className="rounded-lg border border-border bg-background/30 p-4">
+        <summary className="cursor-pointer text-sm font-medium">Raw JSON</summary>
+        <pre className="mt-4 max-h-80 overflow-auto rounded-md bg-black/40 p-3 text-xs leading-relaxed text-muted-foreground">
+          {JSON.stringify(results, null, 2)}
+        </pre>
+      </details>
+    </div>
+  );
+}
+
+function ResultSection({ title, icon: Icon, module }: { title: string; icon: LucideIcon; module?: Record<string, unknown> }) {
+  const findings = Array.isArray(module?.findings) ? (module.findings as Finding[]) : [];
+  const data = isRecord(module?.data) ? module.data : {};
+
+  return (
+    <details open className="rounded-lg border border-border bg-background/30 p-4">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+        <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+          <Icon className="h-4 w-4 shrink-0 text-primary" />
+          <span className="truncate">{title}</span>
+        </span>
+        <Badge variant={findings.length ? "warning" : "success"}>{findings.length} findings</Badge>
+      </summary>
+      <div className="mt-4 space-y-3">
+        {findings.length ? (
+          findings.map((finding, index) => <FindingRow key={`${finding.title}-${index}`} finding={finding} />)
+        ) : (
+          <div className="rounded-md border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-200">
+            No notable issue detected in this section.
+          </div>
+        )}
+        {Object.keys(data).length ? <KeyValue data={data} /> : null}
+      </div>
+    </details>
+  );
+}
+
+function FindingRow({ finding }: { finding: Finding }) {
+  const severity = finding.severity ?? "info";
+  return (
+    <div className="rounded-md border border-border bg-card/50 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={severityVariant[severity]}>{severity}</Badge>
+        <p className="font-medium">{finding.title}</p>
+      </div>
+      {finding.description ? <p className="mt-2 text-sm text-muted-foreground">{finding.description}</p> : null}
+      {finding.evidence ? <p className="mt-2 break-words font-mono text-xs text-muted-foreground">Evidence: {finding.evidence}</p> : null}
+      {finding.recommendation ? <p className="mt-2 text-sm text-primary">Recommendation: {finding.recommendation}</p> : null}
+    </div>
+  );
+}
+
+function KeyValue({ data }: { data: Record<string, unknown> }) {
+  return (
+    <div className="grid gap-2 text-xs">
+      {Object.entries(data).slice(0, 8).map(([key, value]) => (
+        <div key={key} className="grid gap-2 rounded-md border border-border bg-black/20 p-2 sm:grid-cols-[150px_minmax(0,1fr)]">
+          <span className="font-medium text-muted-foreground">{key}</span>
+          <span className="min-w-0 break-words font-mono text-muted-foreground">{formatValue(value)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MetricCard({ icon: Icon, label, value, suffix }: { icon: LucideIcon; label: string; value: string | number; suffix?: string }) {
+  return (
+    <Card>
+      <CardContent className="flex items-center justify-between gap-4 p-5">
+        <div className="min-w-0">
+          <p className="text-sm text-muted-foreground">{label}</p>
+          <p className="mt-2 truncate text-3xl font-semibold">{value}<span className="text-base text-muted-foreground">{suffix}</span></p>
+        </div>
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary">
           <Icon className="h-5 w-5" />
         </div>
       </CardContent>
     </Card>
   );
 }
+
+function ScoreRing({ score, grade }: { score: number; grade: string }) {
+  const circumference = 2 * Math.PI * 48;
+  const offset = circumference - (score / 100) * circumference;
+  return (
+    <div className="flex h-full min-h-[230px] items-center justify-center">
+      <div className="relative h-40 w-40">
+        <svg className="h-full w-full -rotate-90" viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="48" fill="none" stroke="rgba(148,163,184,0.18)" strokeWidth="10" />
+          <motion.circle
+            cx="60"
+            cy="60"
+            r="48"
+            fill="none"
+            stroke="#2dd4bf"
+            strokeLinecap="round"
+            strokeWidth="10"
+            strokeDasharray={circumference}
+            initial={{ strokeDashoffset: circumference }}
+            animate={{ strokeDashoffset: offset }}
+            transition={{ duration: 0.9 }}
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-4xl font-semibold">{score}</span>
+          <span className="text-sm text-muted-foreground">Grade {grade}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ScorePill({ score, grade }: { score: number | null; grade: string | null }) {
+  return (
+    <div className="flex items-center gap-2 rounded-md border border-border bg-background/40 px-3 py-2 text-sm">
+      <CheckCircle2 className="h-4 w-4 text-primary" />
+      <span>{score ?? "--"}</span>
+      <span className="text-muted-foreground">/100</span>
+      {grade ? <Badge variant="outline">{grade}</Badge> : null}
+    </div>
+  );
+}
+
+function ChartPanel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 rounded-lg border border-border bg-background/30 p-4">
+      <p className="mb-3 text-sm font-medium">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+function SelectLike(props: { icon: LucideIcon; value: string; options: string[]; onChange: (value: string) => void }) {
+  const Icon = props.icon;
+  return (
+    <div className="relative">
+      <Icon className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+      <select
+        className="h-10 w-full rounded-md border border-input bg-background px-9 py-2 text-sm text-foreground outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+        value={props.value}
+        onChange={(event) => props.onChange(event.target.value)}
+      >
+        {props.options.map((option) => <option key={option} value={option}>{option}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function EmptyState() {
+  return (
+    <div className="rounded-lg border border-dashed border-border bg-background/30 p-10 text-center">
+      <Shield className="mx-auto h-10 w-10 text-primary" />
+      <p className="mt-3 font-medium">No scans match this view</p>
+      <p className="mt-2 text-sm text-muted-foreground">Adjust filters or create a new passive scan.</p>
+    </div>
+  );
+}
+
+function EmptyInline() {
+  return (
+    <div className="rounded-md border border-dashed border-border bg-background/30 p-4 text-sm text-muted-foreground">
+      Run the safe scan to populate visual findings, score, and exportable report data.
+    </div>
+  );
+}
+
+function buildAnalytics(scans: Scan[]) {
+  const findings = scans.flatMap((scan) => getFindings(getScanResults(scan)));
+  const completed = scans.filter((scan) => scan.status === "completed");
+  const averageScore = completed.length
+    ? Math.round(completed.reduce((sum, scan) => sum + (scan.score ?? getScore(getScanResults(scan)) ?? 0), 0) / completed.length)
+    : 100;
+  const grade = scoreToGrade(averageScore);
+  const severityChart = (["critical", "high", "medium", "low", "info"] as Severity[]).map((severity) => ({
+    name: severity,
+    value: findings.filter((finding) => finding.severity === severity).length,
+  }));
+  const issueCounts = new Map<string, number>();
+  findings.forEach((finding) => issueCounts.set(finding.title ?? "Unknown finding", (issueCounts.get(finding.title ?? "Unknown finding") ?? 0) + 1));
+  const commonIssues = Array.from(issueCounts.entries())
+    .map(([name, count]) => ({ name: name.length > 24 ? `${name.slice(0, 24)}...` : name, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5);
+  const trends = buildTrends(scans);
+
+  return {
+    averageScore,
+    grade,
+    riskLevel: scoreToRisk(averageScore),
+    totalScans: scans.length,
+    totalFindings: findings.length,
+    severityChart,
+    commonIssues: commonIssues.length ? commonIssues : [{ name: "No findings", count: 0 }],
+    trends,
+  };
+}
+
+function buildTrends(scans: Scan[]) {
+  const buckets = new Map<string, number>();
+  scans.forEach((scan) => {
+    const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(scan.created_at));
+    buckets.set(date, (buckets.get(date) ?? 0) + 1);
+  });
+  return Array.from(buckets.entries()).slice(-8).map(([date, scans]) => ({ date, scans }));
+}
+
+function filterScans(scans: Scan[], query: string, status: "all" | ScanStatus, severity: "all" | Severity, sortKey: SortKey) {
+  const needle = query.trim().toLowerCase();
+  return scans
+    .filter((scan) => {
+      const results = getScanResults(scan);
+      const findings = getFindings(results);
+      const haystack = `${scan.name} ${scan.target} ${findings.map((finding) => `${finding.title} ${finding.category}`).join(" ")}`.toLowerCase();
+      const matchesQuery = !needle || haystack.includes(needle);
+      const matchesStatus = status === "all" || scan.status === status;
+      const matchesSeverity = severity === "all" || findings.some((finding) => finding.severity === severity);
+      return matchesQuery && matchesStatus && matchesSeverity;
+    })
+    .sort((a, b) => {
+      if (sortKey === "score") return (a.score ?? 0) - (b.score ?? 0);
+      if (sortKey === "severity") return severityOrder[getTopSeverity(getFindings(getScanResults(b))) ?? "info"] - severityOrder[getTopSeverity(getFindings(getScanResults(a))) ?? "info"];
+      if (sortKey === "status") return a.status.localeCompare(b.status);
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+}
+
+function getScanResults(scan: Scan) {
+  return scan.results ?? scan.result ?? null;
+}
+
+function getModules(results: Record<string, unknown> | null) {
+  return Array.isArray(results?.modules) ? (results.modules.filter(isRecord) as Record<string, unknown>[]) : [];
+}
+
+function getFindings(results: Record<string, unknown> | null): Finding[] {
+  return getModules(results).flatMap((module) => Array.isArray(module.findings) ? (module.findings as Finding[]) : []);
+}
+
+function getTopSeverity(findings: Finding[]) {
+  return findings.reduce<Severity | null>((top, finding) => {
+    const severity = finding.severity ?? "info";
+    return !top || severityOrder[severity] > severityOrder[top] ? severity : top;
+  }, null);
+}
+
+function getScore(results: Record<string, unknown> | null) {
+  const score = isRecord(results?.security_score) ? results.security_score.score : null;
+  return typeof score === "number" ? score : null;
+}
+
+function getGrade(results: Record<string, unknown> | null) {
+  const grade = isRecord(results?.security_score) ? results.security_score.grade : null;
+  return typeof grade === "string" ? grade : null;
+}
+
+function scoreToGrade(score: number) {
+  if (score >= 90) return "A";
+  if (score >= 75) return "B";
+  if (score >= 60) return "C";
+  if (score >= 40) return "D";
+  return "F";
+}
+
+function scoreToRisk(score: number) {
+  if (score >= 75) return "low";
+  if (score >= 60) return "medium";
+  if (score >= 40) return "high";
+  return "critical";
+}
+
+function riskVariant(risk: string): BadgeProps["variant"] {
+  if (risk === "critical" || risk === "high") return "danger";
+  if (risk === "medium") return "warning";
+  return "success";
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+}
+
+function formatValue(value: unknown) {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (value === null || value === undefined) return "None";
+  return JSON.stringify(value, null, 2);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const tooltipStyle = {
+  background: "hsl(222 39% 8%)",
+  border: "1px solid hsl(217 26% 19%)",
+  borderRadius: "8px",
+  color: "hsl(180 31% 95%)",
+};

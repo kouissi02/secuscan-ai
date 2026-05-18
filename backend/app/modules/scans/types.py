@@ -1,7 +1,7 @@
 from typing import Any, Literal, TypedDict
 
 
-Severity = Literal["info", "low", "medium", "high"]
+Severity = Literal["info", "low", "medium", "high", "critical"]
 
 
 class Finding(TypedDict):

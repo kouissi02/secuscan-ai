@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, Field
 
+from app.models.user import UserRole
+
 
 class UserBase(BaseModel):
     email: EmailStr
@@ -14,6 +16,8 @@ class UserCreate(UserBase):
 
 class UserRead(UserBase):
     id: str
+    role: UserRole
+    organization_id: str | None
     is_active: bool
     is_superuser: bool
     created_at: datetime

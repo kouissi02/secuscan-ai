@@ -1,5 +1,5 @@
 import { apiBaseUrl } from "@/config/env";
-import type { Scan, User } from "@/types/api";
+import type { Scan, ScanSchedule, User } from "@/types/api";
 
 const tokenStorageKey = "secuscan_ai_token";
 
@@ -106,11 +106,40 @@ export async function createScan(
 }
 
 export async function runSafeScan(token: string, scanId: string) {
-  return request<{ scan: Scan; result: Record<string, unknown> }>(
+  return request<{ scan: Scan; results: Record<string, unknown> }>(
     `/scans/${scanId}/run-safe`,
     {
       method: "POST",
       token,
     },
   );
+}
+
+export async function getSchedules(token: string) {
+  return request<ScanSchedule[]>("/scans/schedules", { token });
+}
+
+export async function createSchedule(
+  token: string,
+  input: { name: string; target: string; frequency: "daily" | "weekly" | "monthly" },
+) {
+  return request<ScanSchedule>("/scans/schedules", {
+    method: "POST",
+    token,
+    body: JSON.stringify(input),
+  });
+}
+
+export function scanReportUrl(scanId: string) {
+  return `${apiBaseUrl}/api/v1/scans/${scanId}/report.pdf`;
+}
+
+export async function downloadScanReport(token: string, scanId: string) {
+  const response = await fetch(scanReportUrl(scanId), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(response.statusText || "Unable to export report");
+  }
+  return response.blob();
 }

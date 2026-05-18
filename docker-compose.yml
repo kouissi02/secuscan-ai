@@ -8,6 +8,7 @@ services:
       - .env
     environment:
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    command: sh -c "npm install && npm run dev"
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     volumes:
@@ -44,6 +45,21 @@ services:
       - ./backend:/app
     depends_on:
       - backend
+      - redis
+      - postgres
+
+  beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: secuscan-ai-beat
+    env_file:
+      - .env
+    command: celery -A app.worker.celery_app.celery_app beat --loglevel=info
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - worker
       - redis
       - postgres
 

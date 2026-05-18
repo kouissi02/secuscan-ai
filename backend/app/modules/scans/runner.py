@@ -1,5 +1,11 @@
 from datetime import UTC, datetime
 
+from app.modules.scans.advanced_passive import (
+    analyze_browser_security,
+    analyze_email_security,
+    analyze_public_files,
+    analyze_public_metadata,
+)
 from app.modules.scans.dns_analysis import analyze_dns
 from app.modules.scans.http_headers import analyze_http_headers
 from app.modules.scans.passive_analysis import summarize_passive_findings
@@ -18,6 +24,10 @@ async def run_safe_passive_scan(target: str) -> dict:
         analyze_dns,
         analyze_ssl,
         analyze_http_headers,
+        analyze_browser_security,
+        analyze_public_files,
+        analyze_email_security,
+        analyze_public_metadata,
         fingerprint_technology,
         collect_zap_passive_alerts,
     ):
@@ -36,6 +46,7 @@ async def run_safe_passive_scan(target: str) -> dict:
 
     passive_summary = summarize_passive_findings(module_results)
     module_results.append(passive_summary)
+    security_score = passive_summary["data"]["security_score"]
 
     return {
         "target": {
@@ -48,6 +59,7 @@ async def run_safe_passive_scan(target: str) -> dict:
         "completed_at": datetime.now(UTC).isoformat(),
         "modules": module_results,
         "summary": passive_summary["data"],
+        "security_score": security_score,
         "policy": {
             "active_exploitation": False,
             "credential_collection": False,

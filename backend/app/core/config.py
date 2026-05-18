@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     scan_max_response_bytes: int = 1_048_576
     zap_base_url: str = "http://zap:8080"
     zap_api_key: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str = "SecuScan AI <alerts@secuscan.local>"
 
     @field_validator("backend_cors_origins", mode="before")
     @classmethod

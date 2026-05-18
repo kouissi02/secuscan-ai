@@ -4,7 +4,7 @@ SecuScan AI is a modern cybersecurity SaaS scaffold with an authenticated dashbo
 
 ## Stack
 
-- Frontend: Next.js
+- Frontend: Next.js, TailwindCSS, Recharts, Framer Motion
 - Backend: FastAPI
 - Database: PostgreSQL
 - Queue: Redis + Celery
@@ -108,6 +108,12 @@ Created:
 - TailwindCSS and shadcn/ui-style component setup
 - Login/register page
 - Authenticated dashboard with scan submission and scan history
+- Responsive SaaS dashboard with sticky nav, collapsible sidebar, analytics charts, score cards, filtering, pagination, and visual scan results
+- Security scoring with grade and risk level
+- PDF scan report export
+- Recurring scan schedule API and UI
+- Organization/workspace fields and role-ready user model
+- SMTP-backed scan completion notification hook
 - Celery worker shell
 - PostgreSQL and Redis Docker services
 - Environment variable templates
@@ -133,8 +139,11 @@ Base path: `/api/v1`
 - `GET /scans`
 - `GET /scans/{scan_id}`
 - `POST /scans/{scan_id}/run-safe`
+- `GET /scans/{scan_id}/report.pdf`
+- `POST /scans/schedules`
+- `GET /scans/schedules`
 
-Safe scan modules currently include HTTP header analysis, SSL/TLS analysis, DNS analysis, technology fingerprinting, passive vulnerability summarization, and optional OWASP ZAP passive-alert collection. They do not perform malware activity, persistence, credential theft, destructive exploitation, or denial of service.
+Safe scan modules currently include HTTP header analysis, SSL/TLS analysis, CSP, cookies, CORS, robots.txt, sitemap.xml, email security records, DNS, technology fingerprinting, public metadata enrichment, passive CVE metadata, CDN/WAF signals, favicon hashing, passive vulnerability summarization, and optional OWASP ZAP passive-alert collection. They do not perform malware activity, persistence, credential theft, destructive exploitation, brute force, fuzzing, or denial of service.
 
 ## Frontend Routes
 
