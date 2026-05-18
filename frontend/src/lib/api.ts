@@ -18,16 +18,27 @@ async function request<T>(path: string, options: ApiOptions = {}): Promise<T> {
     headers.set("Authorization", `Bearer ${options.token}`);
   }
 
-  const response = await fetch(`${apiBaseUrl}/api/v1${path}`, {
-    ...options,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/api/v1${path}`, {
+      ...options,
+      headers,
+    });
+  } catch (error) {
+    throw new Error(
+      `Unable to reach SecuScan AI API at ${apiBaseUrl}. Check that the backend is running and CORS allows the frontend origin.`,
+      { cause: error },
+    );
+  }
 
   if (!response.ok) {
     let detail = "Request failed";
     try {
-      const body = (await response.json()) as { detail?: string };
-      detail = body.detail ?? detail;
+      const body = (await response.json()) as { detail?: string | unknown[] };
+      detail =
+        typeof body.detail === "string"
+          ? body.detail
+          : JSON.stringify(body.detail ?? detail);
     } catch {
       detail = response.statusText || detail;
     }

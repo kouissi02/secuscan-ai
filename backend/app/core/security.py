@@ -1,21 +1,32 @@
 from datetime import UTC, datetime, timedelta
+import logging
 from typing import Any
 
 from jose import JWTError, jwt
+from passlib.exc import PasswordValueError, UnknownHashError
 from passlib.context import CryptContext
 
 from app.core.config import settings
 
 
+logger = logging.getLogger(__name__)
 password_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return password_context.verify(plain_password, hashed_password)
+    try:
+        return password_context.verify(plain_password, hashed_password)
+    except (PasswordValueError, UnknownHashError, ValueError) as exc:
+        logger.warning("Password verification failed because the hash is invalid: %s", exc)
+        return False
 
 
 def get_password_hash(password: str) -> str:
-    return password_context.hash(password)
+    try:
+        return password_context.hash(password)
+    except Exception:
+        logger.exception("Password hashing failed")
+        raise
 
 
 def create_access_token(subject: str, expires_delta: timedelta | None = None) -> str:
