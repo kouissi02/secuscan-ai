@@ -1,11 +1,13 @@
 from datetime import UTC, datetime, timedelta
 import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from celery import Celery
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
-from app.db.session import AsyncSessionLocal
 from app.models.scan import Scan, ScanSchedule, ScanStatus
 from app.modules.scans.runner import run_safe_passive_scan
 from app.modules.scans.screenshot_service import capture_homepage_screenshot
@@ -29,6 +31,17 @@ celery_app.conf.beat_schedule = {
         "schedule": 3600.0,
     }
 }
+
+
+@asynccontextmanager
+async def worker_db_session() -> AsyncGenerator[AsyncSession, None]:
+    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with session_factory() as session:
+            yield session
+    finally:
+        await engine.dispose()
 
 
 @celery_app.task(name="app.worker.celery_app.send_scan_completed_email")
@@ -67,7 +80,7 @@ def run_wordpress_intelligence(scan_id: str) -> dict[str, str]:
 
 
 async def _capture_scan_screenshot(scan_id: str) -> dict[str, str]:
-    async with AsyncSessionLocal() as db:
+    async with worker_db_session() as db:
         result = await db.execute(select(Scan).where(Scan.id == scan_id))
         scan = result.scalar_one_or_none()
         if scan is None:
@@ -92,7 +105,7 @@ async def _capture_scan_screenshot(scan_id: str) -> dict[str, str]:
 
 
 async def _discover_scan_subdomains(scan_id: str) -> dict[str, int | str]:
-    async with AsyncSessionLocal() as db:
+    async with worker_db_session() as db:
         result = await db.execute(select(Scan).where(Scan.id == scan_id))
         scan = result.scalar_one_or_none()
         if scan is None:
@@ -102,7 +115,7 @@ async def _discover_scan_subdomains(scan_id: str) -> dict[str, int | str]:
 
 
 async def _run_wordpress_intelligence(scan_id: str) -> dict[str, str]:
-    async with AsyncSessionLocal() as db:
+    async with worker_db_session() as db:
         result = await db.execute(select(Scan).where(Scan.id == scan_id))
         scan = result.scalar_one_or_none()
         if scan is None:
@@ -131,7 +144,7 @@ async def _run_due_scan_schedules() -> dict[str, int | str]:
     created = 0
     failed = 0
 
-    async with AsyncSessionLocal() as db:
+    async with worker_db_session() as db:
         result = await db.execute(
             select(ScanSchedule).where(
                 ScanSchedule.is_active.is_(True),

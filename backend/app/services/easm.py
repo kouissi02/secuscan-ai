@@ -245,6 +245,18 @@ async def build_attack_surface_graph(db: AsyncSession, scan_id: str) -> dict:
 
 
 async def create_monitoring_schedule(db: AsyncSession, scan: Scan, frequency: str, owner_id: str, organization_id: str | None, webhook_url: str | None, slack_webhook_url: str | None) -> MonitoringSchedule:
+    result = await db.execute(
+        select(MonitoringSchedule).where(
+            MonitoringSchedule.scan_id == scan.id,
+            MonitoringSchedule.frequency == frequency,
+            MonitoringSchedule.owner_id == owner_id,
+            MonitoringSchedule.is_active.is_(True),
+        )
+    )
+    existing = result.scalar_one_or_none()
+    if existing is not None:
+        return existing
+
     schedule = MonitoringSchedule(
         scan_id=scan.id,
         frequency=frequency,

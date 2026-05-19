@@ -134,6 +134,7 @@ export default function DashboardPage() {
   const [expandedScanId, setExpandedScanId] = useState<string | null>(null);
   const [copiedScanId, setCopiedScanId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isScheduling, setIsScheduling] = useState(false);
@@ -184,6 +185,7 @@ export default function DashboardPage() {
     event.preventDefault();
     if (!token) return;
     setError("");
+    setNotice("");
     setIsSubmitting(true);
 
     try {
@@ -207,6 +209,7 @@ export default function DashboardPage() {
     event.preventDefault();
     if (!token) return;
     setError("");
+    setNotice("");
     setIsScheduling(true);
 
     try {
@@ -229,6 +232,7 @@ export default function DashboardPage() {
   async function handleRunSafeScan(scanId: string) {
     if (!token) return;
     setError("");
+    setNotice("");
     setRunningScanId(scanId);
     setScans((current) =>
       current.map((scan) =>
@@ -242,6 +246,7 @@ export default function DashboardPage() {
         current.map((scan) => (scan.id === scanId ? response.scan : scan)),
       );
       setExpandedScanId(scanId);
+      setNotice("Safe scan completed and results were refreshed.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Safe scan failed");
       await loadDashboard(token);
@@ -272,13 +277,14 @@ export default function DashboardPage() {
   async function handleDiscoverSubdomains(scanId: string) {
     if (!token) return;
     setError("");
+    setNotice("");
     setQueuedAction(`subdomains-${scanId}`);
     try {
       await discoverSubdomains(token, scanId);
-      window.setTimeout(() => void refreshAttackSurface(scanId), 2500);
+      setNotice("Subdomain discovery queued. The graph will refresh as soon as the worker finishes.");
+      scheduleAttackSurfaceRefresh(scanId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to queue subdomain discovery");
-    } finally {
       setQueuedAction(null);
     }
   }
@@ -286,13 +292,16 @@ export default function DashboardPage() {
   async function handleWordPressIntel(scanId: string) {
     if (!token) return;
     setError("");
+    setNotice("");
     setQueuedAction(`wordpress-${scanId}`);
     try {
       await runWordPressIntel(token, scanId);
-      window.setTimeout(() => token && loadDashboard(token), 2000);
+      setNotice("WordPress intelligence queued. Scan findings will refresh shortly.");
+      window.setTimeout(() => {
+        void loadDashboard(token).finally(() => setQueuedAction(null));
+      }, 3500);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to queue WordPress intelligence");
-    } finally {
       setQueuedAction(null);
     }
   }
@@ -300,14 +309,33 @@ export default function DashboardPage() {
   async function handleCreateMonitoring(scanId: string) {
     if (!token) return;
     setError("");
+    setNotice("");
     setQueuedAction(`monitoring-${scanId}`);
     try {
       await createMonitoring(token, { scan_id: scanId, frequency: "daily" });
+      setNotice("Daily monitoring is enabled for this scan.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to create monitoring schedule");
     } finally {
       setQueuedAction(null);
     }
+  }
+
+  function scheduleAttackSurfaceRefresh(scanId: string) {
+    [2500, 7000, 14000].forEach((delay, index, delays) => {
+      window.setTimeout(() => {
+        void refreshAttackSurface(scanId)
+          .then(() => {
+            if (index === delays.length - 1) {
+              setQueuedAction((current) => (current === `subdomains-${scanId}` ? null : current));
+            }
+          })
+          .catch((err) => {
+            setError(err instanceof Error ? err.message : "Unable to refresh attack surface data");
+            setQueuedAction((current) => (current === `subdomains-${scanId}` ? null : current));
+          });
+      }, delay);
+    });
   }
 
   async function refreshAttackSurface(scanId: string) {
@@ -431,6 +459,11 @@ export default function DashboardPage() {
           {error ? (
             <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-red-200">
               {error}
+            </div>
+          ) : null}
+          {notice ? (
+            <div className="rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-primary">
+              {notice}
             </div>
           ) : null}
 
