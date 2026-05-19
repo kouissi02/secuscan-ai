@@ -3,6 +3,7 @@
 import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import Image from "next/image";
+import { Background, Controls, MiniMap, ReactFlow, type Edge, type Node } from "@xyflow/react";
 import {
   Activity,
   AlertTriangle,
@@ -52,15 +53,21 @@ import {
 import {
   clearToken,
   createScan,
+  createMonitoring,
   createSchedule,
+  discoverSubdomains,
   downloadScanReport,
+  getAttackSurface,
   getCurrentUser,
   getScans,
+  getScanHistory,
   getSchedules,
   getStoredToken,
+  getSubdomains,
+  runWordPressIntel,
   runSafeScan,
 } from "@/lib/api";
-import type { Finding, Scan, ScanSchedule, ScanStatus, User } from "@/types/api";
+import type { AttackSurfaceGraph, Finding, Scan, ScanHistory, ScanSchedule, ScanStatus, Subdomain, User } from "@/types/api";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -132,6 +139,10 @@ export default function DashboardPage() {
   const [isScheduling, setIsScheduling] = useState(false);
   const [runningScanId, setRunningScanId] = useState<string | null>(null);
   const [exportingScanId, setExportingScanId] = useState<string | null>(null);
+  const [subdomainsByScan, setSubdomainsByScan] = useState<Record<string, Subdomain[]>>({});
+  const [graphsByScan, setGraphsByScan] = useState<Record<string, AttackSurfaceGraph>>({});
+  const [historyByScan, setHistoryByScan] = useState<Record<string, ScanHistory[]>>({});
+  const [queuedAction, setQueuedAction] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async (activeToken: string) => {
     setError("");
@@ -256,6 +267,59 @@ export default function DashboardPage() {
     } finally {
       setExportingScanId(null);
     }
+  }
+
+  async function handleDiscoverSubdomains(scanId: string) {
+    if (!token) return;
+    setError("");
+    setQueuedAction(`subdomains-${scanId}`);
+    try {
+      await discoverSubdomains(token, scanId);
+      window.setTimeout(() => void refreshAttackSurface(scanId), 2500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to queue subdomain discovery");
+    } finally {
+      setQueuedAction(null);
+    }
+  }
+
+  async function handleWordPressIntel(scanId: string) {
+    if (!token) return;
+    setError("");
+    setQueuedAction(`wordpress-${scanId}`);
+    try {
+      await runWordPressIntel(token, scanId);
+      window.setTimeout(() => token && loadDashboard(token), 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to queue WordPress intelligence");
+    } finally {
+      setQueuedAction(null);
+    }
+  }
+
+  async function handleCreateMonitoring(scanId: string) {
+    if (!token) return;
+    setError("");
+    setQueuedAction(`monitoring-${scanId}`);
+    try {
+      await createMonitoring(token, { scan_id: scanId, frequency: "daily" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to create monitoring schedule");
+    } finally {
+      setQueuedAction(null);
+    }
+  }
+
+  async function refreshAttackSurface(scanId: string) {
+    if (!token) return;
+    const [subdomains, graph, history] = await Promise.all([
+      getSubdomains(token, scanId),
+      getAttackSurface(token, scanId),
+      getScanHistory(token, scanId),
+    ]);
+    setSubdomainsByScan((current) => ({ ...current, [scanId]: subdomains }));
+    setGraphsByScan((current) => ({ ...current, [scanId]: graph }));
+    setHistoryByScan((current) => ({ ...current, [scanId]: history }));
   }
 
   async function handleCopy(scan: Scan) {
@@ -528,10 +592,25 @@ export default function DashboardPage() {
                           copied={copiedScanId === scan.id}
                           running={runningScanId === scan.id}
                           exporting={exportingScanId === scan.id}
-                          onToggle={() => setExpandedScanId(expandedScanId === scan.id ? null : scan.id)}
+                          queuedAction={queuedAction}
+                          subdomains={subdomainsByScan[scan.id] ?? []}
+                          graph={graphsByScan[scan.id]}
+                          history={historyByScan[scan.id] ?? []}
+                          onToggle={() => {
+                            const nextExpanded = expandedScanId === scan.id ? null : scan.id;
+                            setExpandedScanId(nextExpanded);
+                            if (nextExpanded) {
+                              void refreshAttackSurface(scan.id).catch((err) => {
+                                setError(err instanceof Error ? err.message : "Unable to load attack surface data");
+                              });
+                            }
+                          }}
                           onRun={() => handleRunSafeScan(scan.id)}
                           onCopy={() => handleCopy(scan)}
                           onExport={() => handleExport(scan)}
+                          onDiscover={() => handleDiscoverSubdomains(scan.id)}
+                          onWordPressIntel={() => handleWordPressIntel(scan.id)}
+                          onMonitor={() => handleCreateMonitoring(scan.id)}
                         />
                       </motion.div>
                     ))}
@@ -666,10 +745,17 @@ function ScanCard(props: {
   copied: boolean;
   running: boolean;
   exporting: boolean;
+  queuedAction: string | null;
+  subdomains: Subdomain[];
+  graph?: AttackSurfaceGraph;
+  history: ScanHistory[];
   onToggle: () => void;
   onRun: () => void;
   onCopy: () => void;
   onExport: () => void;
+  onDiscover: () => void;
+  onWordPressIntel: () => void;
+  onMonitor: () => void;
 }) {
   const results = getScanResults(props.scan);
   const findings = getFindings(results);
@@ -699,6 +785,18 @@ function ScanCard(props: {
             <Radar className="h-4 w-4" />
             {props.running ? "Running" : "Run safe"}
           </Button>
+          <Button variant="ghost" size="sm" onClick={props.onDiscover} disabled={props.queuedAction === `subdomains-${props.scan.id}`}>
+            <Network className="h-4 w-4" />
+            {props.queuedAction === `subdomains-${props.scan.id}` ? "Queued" : "Discover"}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={props.onWordPressIntel} disabled={props.queuedAction === `wordpress-${props.scan.id}`}>
+            <Globe2 className="h-4 w-4" />
+            {props.queuedAction === `wordpress-${props.scan.id}` ? "Queued" : "WordPress"}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={props.onMonitor} disabled={props.queuedAction === `monitoring-${props.scan.id}`}>
+            <CalendarClock className="h-4 w-4" />
+            {props.queuedAction === `monitoring-${props.scan.id}` ? "Saving" : "Monitor"}
+          </Button>
           <Button variant="ghost" size="sm" onClick={props.onCopy} disabled={!results}>
             <Clipboard className="h-4 w-4" />
             {props.copied ? "Copied" : "Copy"}
@@ -710,10 +808,105 @@ function ScanCard(props: {
         </div>
       </div>
       {props.expanded ? (
-        <div className="mt-4">
+        <div className="mt-4 space-y-4">
+          <AttackSurfacePanel subdomains={props.subdomains} graph={props.graph} history={props.history} />
           {results ? <ScanResults results={results} findings={findings} /> : <EmptyInline />}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function AttackSurfacePanel({
+  subdomains,
+  graph,
+  history,
+}: {
+  subdomains: Subdomain[];
+  graph?: AttackSurfaceGraph;
+  history: ScanHistory[];
+}) {
+  const nodes = useMemo<Node[]>(
+    () =>
+      (graph?.nodes ?? []).map((node, index) => ({
+        id: node.id,
+        position: { x: (index % 4) * 210, y: Math.floor(index / 4) * 120 },
+        data: { label: `${node.label}\n${node.type}` },
+        style: {
+          background: severityColor(node.severity),
+          border: "1px solid rgba(148,163,184,0.35)",
+          borderRadius: 8,
+          color: "hsl(180 31% 95%)",
+          fontSize: 12,
+          minWidth: 150,
+          padding: 10,
+          whiteSpace: "pre-line",
+        },
+      })),
+    [graph],
+  );
+  const edges = useMemo<Edge[]>(
+    () =>
+      (graph?.edges ?? []).map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        label: edge.label,
+        animated: edge.severity === "high" || edge.severity === "critical",
+      })),
+    [graph],
+  );
+  const latestHistory = history[0];
+
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="rounded-lg border border-border bg-background/30 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Network className="h-4 w-4 text-primary" />
+            <p className="text-sm font-semibold">Attack surface</p>
+          </div>
+          <Badge variant="outline">{nodes.length} assets</Badge>
+        </div>
+        {nodes.length ? (
+          <div className="h-72 overflow-hidden rounded-md border border-border bg-black/20">
+            <ReactFlow nodes={nodes} edges={edges} fitView proOptions={{ hideAttribution: true }}>
+              <Background color="rgba(148,163,184,0.18)" />
+              <MiniMap pannable zoomable />
+              <Controls />
+            </ReactFlow>
+          </div>
+        ) : (
+          <div className="rounded-md border border-dashed border-border bg-black/20 p-4 text-sm text-muted-foreground">
+            Queue subdomain discovery to populate the asset graph.
+          </div>
+        )}
+      </div>
+      <div className="grid gap-3">
+        <div className="rounded-lg border border-border bg-background/30 p-4">
+          <p className="text-sm font-semibold">Subdomains</p>
+          <div className="mt-3 space-y-2">
+            {subdomains.slice(0, 5).map((subdomain) => (
+              <div key={subdomain.id} className="rounded-md border border-border bg-card/40 p-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium">{subdomain.hostname}</span>
+                  <Badge variant={riskVariant(subdomain.risk_level ?? "low")}>{subdomain.risk_level ?? "low"}</Badge>
+                </div>
+                <p className="mt-1 truncate text-muted-foreground">{subdomain.technologies?.join(", ") || "No technology signal"}</p>
+              </div>
+            ))}
+            {!subdomains.length ? <p className="text-sm text-muted-foreground">No subdomains discovered yet.</p> : null}
+          </div>
+        </div>
+        <div className="rounded-lg border border-border bg-background/30 p-4">
+          <p className="text-sm font-semibold">Latest snapshot</p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {latestHistory
+              ? `${latestHistory.asset_count} assets, ${latestHistory.finding_count} findings`
+              : "No history snapshot yet."}
+          </p>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1126,7 +1319,18 @@ function getModules(results: Record<string, unknown> | null) {
 }
 
 function getFindings(results: Record<string, unknown> | null): Finding[] {
-  return getModules(results).flatMap((module) => Array.isArray(module.findings) ? (module.findings as Finding[]) : []);
+  return getModules(results).flatMap((module) =>
+    Array.isArray(module.findings)
+      ? module.findings.filter(isRecord).map((finding) => ({
+          title: typeof finding.title === "string" ? finding.title : "Untitled finding",
+          severity: normalizeSeverity(finding.severity),
+          category: typeof finding.category === "string" ? finding.category : "general",
+          description: typeof finding.description === "string" ? finding.description : undefined,
+          evidence: typeof finding.evidence === "string" ? finding.evidence : null,
+          recommendation: typeof finding.recommendation === "string" ? finding.recommendation : undefined,
+        }))
+      : [],
+  );
 }
 
 function getTopSeverity(findings: Finding[]) {
@@ -1165,6 +1369,20 @@ function riskVariant(risk: string): BadgeProps["variant"] {
   if (risk === "critical" || risk === "high") return "danger";
   if (risk === "medium") return "warning";
   return "success";
+}
+
+function normalizeSeverity(value: unknown): Severity {
+  return value === "critical" || value === "high" || value === "medium" || value === "low" || value === "info"
+    ? value
+    : "info";
+}
+
+function severityColor(value: string) {
+  const severity = normalizeSeverity(value);
+  if (severity === "critical" || severity === "high") return "rgba(239,68,68,0.34)";
+  if (severity === "medium") return "rgba(245,158,11,0.32)";
+  if (severity === "low") return "rgba(20,184,166,0.26)";
+  return "rgba(51,65,85,0.86)";
 }
 
 function formatDate(value: string) {

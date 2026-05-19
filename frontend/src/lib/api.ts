@@ -1,5 +1,5 @@
 import { apiBaseUrl } from "@/config/env";
-import type { Scan, ScanSchedule, User } from "@/types/api";
+import type { AttackSurfaceGraph, MonitoringSchedule, Scan, ScanHistory, ScanSchedule, Subdomain, User } from "@/types/api";
 
 const tokenStorageKey = "secuscan_ai_token";
 
@@ -113,6 +113,43 @@ export async function runSafeScan(token: string, scanId: string) {
       token,
     },
   );
+}
+
+export async function discoverSubdomains(token: string, scanId: string) {
+  return request<{ status: string; task_id: string }>(`/scans/${scanId}/discover-subdomains`, {
+    method: "POST",
+    token,
+  });
+}
+
+export async function runWordPressIntel(token: string, scanId: string) {
+  return request<{ status: string; task_id: string }>(`/scans/${scanId}/wordpress-intel`, {
+    method: "POST",
+    token,
+  });
+}
+
+export async function getSubdomains(token: string, scanId: string) {
+  return request<Subdomain[]>(`/scans/${scanId}/subdomains`, { token });
+}
+
+export async function getAttackSurface(token: string, scanId: string) {
+  return request<AttackSurfaceGraph>(`/scans/${scanId}/attack-surface`, { token });
+}
+
+export async function getScanHistory(token: string, scanId: string) {
+  return request<ScanHistory[]>(`/scans/${scanId}/history`, { token });
+}
+
+export async function createMonitoring(
+  token: string,
+  input: { scan_id: string; frequency: "daily" | "weekly" | "monthly"; webhook_url?: string; slack_webhook_url?: string },
+) {
+  return request<MonitoringSchedule>("/monitoring/create", {
+    method: "POST",
+    token,
+    body: JSON.stringify(input),
+  });
 }
 
 export async function getSchedules(token: string) {

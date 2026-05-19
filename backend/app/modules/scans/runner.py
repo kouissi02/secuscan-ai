@@ -17,6 +17,7 @@ from app.modules.scans.screenshot_service import capture_homepage_screenshot
 from app.modules.scans.ssl_analysis import analyze_ssl
 from app.modules.scans.target import UnsafeTargetError, assert_public_target, normalize_target
 from app.modules.scans.technology import fingerprint_technology
+from app.modules.scans.wordpress_intelligence import analyze_wordpress_intelligence
 from app.modules.scans.zap_integration import collect_zap_passive_alerts
 
 
@@ -37,6 +38,7 @@ async def run_safe_passive_scan(target: str) -> dict:
         analyze_cloud_saas_detection,
         analyze_public_metadata,
         fingerprint_technology,
+        analyze_wordpress_intelligence,
         capture_homepage_screenshot,
         collect_zap_passive_alerts,
     ):

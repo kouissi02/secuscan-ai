@@ -4,7 +4,8 @@ from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
 from app.models.scan import ScanStatus
 from app.modules.scans.runner import UnsafeTargetError, run_safe_passive_scan
-from app.schemas.scan import ScanCreate, ScanRead, ScanRunRead, ScanScheduleCreate, ScanScheduleRead
+from app.schemas.scan import AttackSurfaceGraph, ScanCreate, ScanHistoryRead, ScanRead, ScanRunRead, ScanScheduleCreate, ScanScheduleRead, SubdomainRead
+from app.services.easm import build_attack_surface_graph, create_history_snapshot, list_scan_history
 from app.services.reports import build_scan_pdf
 from app.services.scans import (
     create_schedule,
@@ -15,7 +16,7 @@ from app.services.scans import (
     save_scan_results,
     update_scan_status,
 )
-from app.worker.celery_app import capture_scan_screenshot, send_scan_completed_email
+from app.worker.celery_app import capture_scan_screenshot, discover_scan_subdomains, run_wordpress_intelligence, send_scan_completed_email
 
 router = APIRouter(prefix="/scans", tags=["scans"])
 
@@ -136,6 +137,8 @@ async def run_safe_scan(
         results=result,
         status=ScanStatus.completed,
     )
+    await create_history_snapshot(db, completed_scan)
+    await db.commit()
     if settings.smtp_host:
         send_scan_completed_email.delay(
             current_user.email,
@@ -145,6 +148,72 @@ async def run_safe_scan(
             completed_scan.risk_level,
         )
     return ScanRunRead(scan=completed_scan, results=result)
+
+
+@router.post("/{scan_id}/discover-subdomains", status_code=status.HTTP_202_ACCEPTED)
+async def queue_subdomain_discovery(
+    scan_id: str,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, str]:
+    scan = await get_scan(db, scan_id=scan_id, owner_id=current_user.id, organization_id=current_user.organization_id)
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found")
+    task = discover_scan_subdomains.delay(scan.id)
+    return {"status": "queued", "task_id": task.id}
+
+
+@router.get("/{scan_id}/subdomains", response_model=list[SubdomainRead])
+async def read_scan_subdomains(
+    scan_id: str,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> list[SubdomainRead]:
+    from sqlalchemy import select
+    from app.models.scan import Subdomain
+
+    scan = await get_scan(db, scan_id=scan_id, owner_id=current_user.id, organization_id=current_user.organization_id)
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found")
+    result = await db.execute(select(Subdomain).where(Subdomain.scan_id == scan.id).order_by(Subdomain.risk_score.desc().nullslast(), Subdomain.hostname.asc()))
+    return list(result.scalars().all())
+
+
+@router.get("/{scan_id}/attack-surface", response_model=AttackSurfaceGraph)
+async def read_attack_surface(
+    scan_id: str,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> AttackSurfaceGraph:
+    scan = await get_scan(db, scan_id=scan_id, owner_id=current_user.id, organization_id=current_user.organization_id)
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found")
+    return AttackSurfaceGraph(**await build_attack_surface_graph(db, scan.id))
+
+
+@router.post("/{scan_id}/wordpress-intel", status_code=status.HTTP_202_ACCEPTED)
+async def queue_wordpress_intelligence(
+    scan_id: str,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, str]:
+    scan = await get_scan(db, scan_id=scan_id, owner_id=current_user.id, organization_id=current_user.organization_id)
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found")
+    task = run_wordpress_intelligence.delay(scan.id)
+    return {"status": "queued", "task_id": task.id}
+
+
+@router.get("/{scan_id}/history", response_model=list[ScanHistoryRead])
+async def read_scan_history(
+    scan_id: str,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> list[ScanHistoryRead]:
+    scan = await get_scan(db, scan_id=scan_id, owner_id=current_user.id, organization_id=current_user.organization_id)
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found")
+    return await list_scan_history(db, scan.id)
 
 
 @router.post("/{scan_id}/screenshot", status_code=status.HTTP_202_ACCEPTED)
