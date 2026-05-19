@@ -119,6 +119,7 @@ class MonitoringCreate(BaseModel):
 class MonitoringRead(MonitoringCreate):
     id: str
     is_active: bool
+    already_exists: bool = False
     next_run_at: datetime | None
     owner_id: str
     organization_id: str | None

@@ -143,6 +143,7 @@ export default function DashboardPage() {
   const [subdomainsByScan, setSubdomainsByScan] = useState<Record<string, Subdomain[]>>({});
   const [graphsByScan, setGraphsByScan] = useState<Record<string, AttackSurfaceGraph>>({});
   const [historyByScan, setHistoryByScan] = useState<Record<string, ScanHistory[]>>({});
+  const [monitoredScans, setMonitoredScans] = useState<Record<string, boolean>>({});
   const [queuedAction, setQueuedAction] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async (activeToken: string) => {
@@ -296,10 +297,8 @@ export default function DashboardPage() {
     setQueuedAction(`wordpress-${scanId}`);
     try {
       await runWordPressIntel(token, scanId);
-      setNotice("WordPress intelligence queued. Scan findings will refresh shortly.");
-      window.setTimeout(() => {
-        void loadDashboard(token).finally(() => setQueuedAction(null));
-      }, 3500);
+      setNotice("WordPress check queued. Results refresh can take up to 30 seconds on slow sites.");
+      scheduleDashboardRefresh(`wordpress-${scanId}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to queue WordPress intelligence");
       setQueuedAction(null);
@@ -312,8 +311,13 @@ export default function DashboardPage() {
     setNotice("");
     setQueuedAction(`monitoring-${scanId}`);
     try {
-      await createMonitoring(token, { scan_id: scanId, frequency: "daily" });
-      setNotice("Daily monitoring is enabled for this scan.");
+      const schedule = await createMonitoring(token, { scan_id: scanId, frequency: "daily" });
+      setMonitoredScans((current) => ({ ...current, [scanId]: true }));
+      setNotice(
+        schedule.already_exists
+          ? "Daily monitoring was already enabled for this scan."
+          : "Daily monitoring is now enabled for this scan.",
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to create monitoring schedule");
     } finally {
@@ -333,6 +337,29 @@ export default function DashboardPage() {
           .catch((err) => {
             setError(err instanceof Error ? err.message : "Unable to refresh attack surface data");
             setQueuedAction((current) => (current === `subdomains-${scanId}` ? null : current));
+          });
+      }, delay);
+    });
+  }
+
+  function scheduleDashboardRefresh(actionKey: string) {
+    [5000, 15000, 30000].forEach((delay, index, delays) => {
+      window.setTimeout(() => {
+        if (!token) return;
+        void loadDashboard(token)
+          .then(() => {
+            if (index === delays.length - 1) {
+              setQueuedAction((current) => (current === actionKey ? null : current));
+              setNotice((current) =>
+                current.includes("WordPress check queued")
+                  ? "WordPress check finished. Review the WordPress intelligence section in the scan results."
+                  : current,
+              );
+            }
+          })
+          .catch((err) => {
+            setError(err instanceof Error ? err.message : "Unable to refresh dashboard data");
+            setQueuedAction((current) => (current === actionKey ? null : current));
           });
       }, delay);
     });
@@ -629,6 +656,7 @@ export default function DashboardPage() {
                           subdomains={subdomainsByScan[scan.id] ?? []}
                           graph={graphsByScan[scan.id]}
                           history={historyByScan[scan.id] ?? []}
+                          monitored={Boolean(monitoredScans[scan.id])}
                           onToggle={() => {
                             const nextExpanded = expandedScanId === scan.id ? null : scan.id;
                             setExpandedScanId(nextExpanded);
@@ -782,6 +810,7 @@ function ScanCard(props: {
   subdomains: Subdomain[];
   graph?: AttackSurfaceGraph;
   history: ScanHistory[];
+  monitored: boolean;
   onToggle: () => void;
   onRun: () => void;
   onCopy: () => void;
@@ -824,11 +853,11 @@ function ScanCard(props: {
           </Button>
           <Button variant="ghost" size="sm" onClick={props.onWordPressIntel} disabled={props.queuedAction === `wordpress-${props.scan.id}`}>
             <Globe2 className="h-4 w-4" />
-            {props.queuedAction === `wordpress-${props.scan.id}` ? "Queued" : "WordPress"}
+            {props.queuedAction === `wordpress-${props.scan.id}` ? "Checking" : "WP check"}
           </Button>
-          <Button variant="ghost" size="sm" onClick={props.onMonitor} disabled={props.queuedAction === `monitoring-${props.scan.id}`}>
+          <Button variant="ghost" size="sm" onClick={props.onMonitor} disabled={props.monitored || props.queuedAction === `monitoring-${props.scan.id}`}>
             <CalendarClock className="h-4 w-4" />
-            {props.queuedAction === `monitoring-${props.scan.id}` ? "Saving" : "Monitor"}
+            {props.monitored ? "Monitored" : props.queuedAction === `monitoring-${props.scan.id}` ? "Saving" : "Monitor"}
           </Button>
           <Button variant="ghost" size="sm" onClick={props.onCopy} disabled={!results}>
             <Clipboard className="h-4 w-4" />

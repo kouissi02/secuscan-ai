@@ -119,6 +119,7 @@ export type MonitoringSchedule = {
   webhook_url: string | null;
   slack_webhook_url: string | null;
   is_active: boolean;
+  already_exists?: boolean;
   next_run_at: string | null;
   owner_id: string;
   organization_id: string | null;

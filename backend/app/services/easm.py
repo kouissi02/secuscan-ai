@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import asyncio
 import logging
 import re
+from typing import Any
 from urllib.parse import urljoin
 
 import dns.asyncresolver
@@ -244,7 +245,7 @@ async def build_attack_surface_graph(db: AsyncSession, scan_id: str) -> dict:
     }
 
 
-async def create_monitoring_schedule(db: AsyncSession, scan: Scan, frequency: str, owner_id: str, organization_id: str | None, webhook_url: str | None, slack_webhook_url: str | None) -> MonitoringSchedule:
+async def create_monitoring_schedule(db: AsyncSession, scan: Scan, frequency: str, owner_id: str, organization_id: str | None, webhook_url: str | None, slack_webhook_url: str | None) -> tuple[MonitoringSchedule, bool]:
     result = await db.execute(
         select(MonitoringSchedule).where(
             MonitoringSchedule.scan_id == scan.id,
@@ -255,7 +256,7 @@ async def create_monitoring_schedule(db: AsyncSession, scan: Scan, frequency: st
     )
     existing = result.scalar_one_or_none()
     if existing is not None:
-        return existing
+        return existing, True
 
     schedule = MonitoringSchedule(
         scan_id=scan.id,
@@ -269,13 +270,30 @@ async def create_monitoring_schedule(db: AsyncSession, scan: Scan, frequency: st
     db.add(schedule)
     await db.commit()
     await db.refresh(schedule)
-    return schedule
+    return schedule, False
 
 
 async def get_monitoring_schedule(db: AsyncSession, monitoring_id: str, owner_id: str, organization_id: str | None) -> MonitoringSchedule | None:
     owner_filter = MonitoringSchedule.organization_id == organization_id if organization_id else MonitoringSchedule.owner_id == owner_id
     result = await db.execute(select(MonitoringSchedule).where(MonitoringSchedule.id == monitoring_id, owner_filter))
     return result.scalar_one_or_none()
+
+
+def monitoring_read_payload(schedule: MonitoringSchedule, already_exists: bool = False) -> dict[str, Any]:
+    return {
+        "id": schedule.id,
+        "scan_id": schedule.scan_id,
+        "frequency": schedule.frequency,
+        "webhook_url": schedule.webhook_url,
+        "slack_webhook_url": schedule.slack_webhook_url,
+        "is_active": schedule.is_active,
+        "already_exists": already_exists,
+        "next_run_at": schedule.next_run_at,
+        "owner_id": schedule.owner_id,
+        "organization_id": schedule.organization_id,
+        "created_at": schedule.created_at,
+        "updated_at": schedule.updated_at,
+    }
 
 
 async def list_scan_history(db: AsyncSession, scan_id: str) -> list[ScanHistory]:
