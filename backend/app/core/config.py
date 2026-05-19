@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     celery_result_backend: str = "redis://localhost:6379/1"
     scan_request_timeout_seconds: int = 10
     scan_max_response_bytes: int = 1_048_576
+    scan_max_javascript_files: int = 12
+    scan_max_javascript_bytes: int = 524_288
     zap_base_url: str = "http://zap:8080"
     zap_api_key: str | None = None
     smtp_host: str | None = None

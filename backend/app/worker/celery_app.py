@@ -8,6 +8,8 @@ from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 from app.models.scan import Scan, ScanSchedule, ScanStatus
 from app.modules.scans.runner import run_safe_passive_scan
+from app.modules.scans.screenshot_service import capture_homepage_screenshot
+from app.modules.scans.target import assert_public_target, normalize_target
 from app.services.notifications import scan_completed_body, send_email
 
 
@@ -45,6 +47,36 @@ def send_scan_completed_email(
 @celery_app.task(name="app.worker.celery_app.enqueue_due_scan_schedules")
 def enqueue_due_scan_schedules() -> dict[str, int | str]:
     return asyncio.run(_run_due_scan_schedules())
+
+
+@celery_app.task(name="app.worker.celery_app.capture_scan_screenshot")
+def capture_scan_screenshot(scan_id: str) -> dict[str, str]:
+    return asyncio.run(_capture_scan_screenshot(scan_id))
+
+
+async def _capture_scan_screenshot(scan_id: str) -> dict[str, str]:
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(select(Scan).where(Scan.id == scan_id))
+        scan = result.scalar_one_or_none()
+        if scan is None:
+            return {"status": "not_found"}
+
+        safe_target = normalize_target(scan.target)
+        await assert_public_target(safe_target)
+        screenshot_result = await capture_homepage_screenshot(safe_target)
+        existing_results = scan.results or {}
+        modules = list(existing_results.get("modules", [])) if isinstance(existing_results, dict) else []
+        modules = [
+            module
+            for module in modules
+            if not isinstance(module, dict) or module.get("module") != "screenshot_service"
+        ]
+        modules.append(screenshot_result)
+        existing_results["modules"] = modules
+        scan.results = existing_results
+        db.add(scan)
+        await db.commit()
+    return {"status": str(screenshot_result.get("status", "completed"))}
 
 
 async def _run_due_scan_schedules() -> dict[str, int | str]:

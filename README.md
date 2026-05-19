@@ -109,6 +109,7 @@ Created:
 - Login/register page
 - Authenticated dashboard with scan submission and scan history
 - Responsive SaaS dashboard with sticky nav, collapsible sidebar, analytics charts, score cards, filtering, pagination, and visual scan results
+- EASM intelligence modules for JavaScript secrets/endpoints, sensitive file exposure, admin panel discovery, cloud/SaaS signals, and AI-style local summaries
 - Security scoring with grade and risk level
 - PDF scan report export
 - Recurring scan schedule API and UI
@@ -139,11 +140,12 @@ Base path: `/api/v1`
 - `GET /scans`
 - `GET /scans/{scan_id}`
 - `POST /scans/{scan_id}/run-safe`
+- `POST /scans/{scan_id}/screenshot`
 - `GET /scans/{scan_id}/report.pdf`
 - `POST /scans/schedules`
 - `GET /scans/schedules`
 
-Safe scan modules currently include HTTP header analysis, SSL/TLS analysis, CSP, cookies, CORS, robots.txt, sitemap.xml, email security records, DNS, technology fingerprinting, public metadata enrichment, passive CVE metadata, CDN/WAF signals, favicon hashing, passive vulnerability summarization, and optional OWASP ZAP passive-alert collection. They do not perform malware activity, persistence, credential theft, destructive exploitation, brute force, fuzzing, or denial of service.
+Safe scan modules currently include HTTP header analysis, SSL/TLS analysis, CSP, cookies, CORS, JavaScript intelligence, sensitive file checks, admin/login panel discovery, robots.txt, sitemap.xml, email security records, DNS, technology fingerprinting, cloud/SaaS detection, public metadata enrichment, passive CVE metadata, CDN/WAF signals, favicon hashing, optional screenshot capture, passive vulnerability summarization, and optional OWASP ZAP passive-alert collection. They do not perform malware activity, persistence, credential theft, destructive exploitation, brute force, fuzzing, or denial of service.
 
 ## Frontend Routes
 

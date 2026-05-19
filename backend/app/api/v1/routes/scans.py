@@ -15,7 +15,7 @@ from app.services.scans import (
     save_scan_results,
     update_scan_status,
 )
-from app.worker.celery_app import send_scan_completed_email
+from app.worker.celery_app import capture_scan_screenshot, send_scan_completed_email
 
 router = APIRouter(prefix="/scans", tags=["scans"])
 
@@ -145,6 +145,24 @@ async def run_safe_scan(
             completed_scan.risk_level,
         )
     return ScanRunRead(scan=completed_scan, results=result)
+
+
+@router.post("/{scan_id}/screenshot", status_code=status.HTTP_202_ACCEPTED)
+async def queue_scan_screenshot(
+    scan_id: str,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, str]:
+    scan = await get_scan(
+        db,
+        scan_id=scan_id,
+        owner_id=current_user.id,
+        organization_id=current_user.organization_id,
+    )
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found")
+    task = capture_scan_screenshot.delay(scan.id)
+    return {"status": "queued", "task_id": task.id}
 
 
 @router.get("/{scan_id}/report.pdf")

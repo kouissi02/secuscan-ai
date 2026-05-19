@@ -2,15 +2,20 @@
 
 import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
+import Image from "next/image";
 import {
   Activity,
   AlertTriangle,
   CalendarClock,
+  Camera,
   CheckCircle2,
   ChevronDown,
   Clipboard,
+  Cloud,
+  Code2,
   Download,
   Eye,
+  FileWarning,
   Filter,
   Globe2,
   LayoutDashboard,
@@ -715,7 +720,16 @@ function ScanCard(props: {
 
 function ScanResults({ results, findings }: { results: Record<string, unknown>; findings: Finding[] }) {
   const modules = getModules(results);
+  const aiSummary = modules.find((item) => item.module === "ai_security_summary");
+  const jsIntel = modules.find((item) => item.module === "javascript_intelligence");
+  const exposure = modules.find((item) => item.module === "exposure_discovery");
+  const cloud = modules.find((item) => item.module === "cloud_saas_detection");
+  const screenshot = modules.find((item) => item.module === "screenshot_service");
   const sections = [
+    ["JavaScript Intelligence", "javascript_intelligence", Code2],
+    ["Sensitive Files & Panels", "exposure_discovery", FileWarning],
+    ["Cloud/SaaS Intelligence", "cloud_saas_detection", Cloud],
+    ["Screenshot", "screenshot_service", Camera],
     ["SSL/TLS", "ssl_analysis", LockKeyhole],
     ["HTTP Headers", "http_headers", Shield],
     ["Browser Security", "browser_security", ShieldAlert],
@@ -728,6 +742,13 @@ function ScanResults({ results, findings }: { results: Record<string, unknown>; 
 
   return (
     <div className="space-y-4">
+      <AiSummaryCard module={aiSummary} />
+      <div className="grid gap-3 xl:grid-cols-3">
+        <JavaScriptIntelCard module={jsIntel} />
+        <ExposureCard module={exposure} />
+        <CloudCard module={cloud} />
+      </div>
+      <ScreenshotCard module={screenshot} />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {(["critical", "high", "medium", "low", "info"] as Severity[]).map((severity) => (
           <div key={severity} className="rounded-md border border-border bg-background/30 p-3">
@@ -747,6 +768,135 @@ function ScanResults({ results, findings }: { results: Record<string, unknown>; 
           {JSON.stringify(results, null, 2)}
         </pre>
       </details>
+    </div>
+  );
+}
+
+function AiSummaryCard({ module }: { module?: Record<string, unknown> }) {
+  const data = isRecord(module?.data) ? module.data : {};
+  const summary = typeof data.summary === "string" ? data.summary : "Run a scan to generate an attack surface summary.";
+  const remediation = Array.isArray(data.remediation_plan) ? data.remediation_plan.slice(0, 4) : [];
+
+  return (
+    <div className="rounded-lg border border-primary/25 bg-primary/10 p-4 shadow-glow">
+      <div className="flex items-center gap-2">
+        <Sparkles className="h-4 w-4 text-primary" />
+        <p className="text-sm font-semibold text-primary">AI Security Summary</p>
+      </div>
+      <p className="mt-3 text-sm leading-6 text-foreground">{summary}</p>
+      {remediation.length ? (
+        <div className="mt-3 grid gap-2">
+          {remediation.map((item, index) => (
+            <div key={`${item}-${index}`} className="rounded-md border border-border bg-background/30 p-2 text-xs text-muted-foreground">
+              {String(item)}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function JavaScriptIntelCard({ module }: { module?: Record<string, unknown> }) {
+  const data = isRecord(module?.data) ? module.data : {};
+  const secrets = Array.isArray(data.secrets) ? data.secrets : [];
+  const endpoints = Array.isArray(data.endpoints) ? data.endpoints : [];
+  const scripts = Array.isArray(data.scripts_analyzed) ? data.scripts_analyzed : [];
+
+  return (
+    <SignalCard
+      icon={Code2}
+      title="JavaScript intelligence"
+      metric={`${secrets.length} secrets`}
+      detail={`${scripts.length} scripts, ${endpoints.length} endpoints`}
+      variant={secrets.length ? "danger" : endpoints.length ? "warning" : "success"}
+    />
+  );
+}
+
+function ExposureCard({ module }: { module?: Record<string, unknown> }) {
+  const data = isRecord(module?.data) ? module.data : {};
+  const files = Array.isArray(data.sensitive_files) ? data.sensitive_files.filter(isRecord) : [];
+  const panels = Array.isArray(data.admin_panels) ? data.admin_panels.filter(isRecord) : [];
+  const exposedFiles = files.filter((item) => item.exposed).length;
+  const detectedPanels = panels.filter((item) => item.detected).length;
+
+  return (
+    <SignalCard
+      icon={FileWarning}
+      title="Exposure discovery"
+      metric={`${exposedFiles} files`}
+      detail={`${detectedPanels} panels detected`}
+      variant={exposedFiles ? "danger" : detectedPanels ? "warning" : "success"}
+    />
+  );
+}
+
+function CloudCard({ module }: { module?: Record<string, unknown> }) {
+  const data = isRecord(module?.data) ? module.data : {};
+  const detections = Array.isArray(data.detections) ? data.detections.filter(isRecord) : [];
+  const providers = detections.map((item) => item.provider).filter(Boolean).join(", ");
+
+  return (
+    <SignalCard
+      icon={Cloud}
+      title="Cloud/SaaS signals"
+      metric={`${detections.length} providers`}
+      detail={providers || "No strong provider signals"}
+      variant={detections.length ? "secondary" : "outline"}
+    />
+  );
+}
+
+function ScreenshotCard({ module }: { module?: Record<string, unknown> }) {
+  const data = isRecord(module?.data) ? module.data : {};
+  const image = typeof data.image_base64 === "string" ? data.image_base64 : null;
+  const title = typeof data.title === "string" ? data.title : "Homepage screenshot";
+  if (!image) {
+    return null;
+  }
+
+  return (
+    <div className="rounded-lg border border-border bg-background/30 p-4">
+      <div className="mb-3 flex items-center gap-2">
+        <Camera className="h-4 w-4 text-primary" />
+        <p className="text-sm font-semibold">{title}</p>
+      </div>
+      <Image
+        unoptimized
+        width={1440}
+        height={960}
+        className="max-h-[420px] w-full rounded-md border border-border object-cover object-top"
+        src={`data:image/png;base64,${image}`}
+        alt="Homepage screenshot"
+      />
+    </div>
+  );
+}
+
+function SignalCard({
+  icon: Icon,
+  title,
+  metric,
+  detail,
+  variant,
+}: {
+  icon: LucideIcon;
+  title: string;
+  metric: string;
+  detail: string;
+  variant: BadgeProps["variant"];
+}) {
+  return (
+    <div className="rounded-lg border border-border bg-background/30 p-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Icon className="h-4 w-4 text-primary" />
+          <p className="text-sm font-medium">{title}</p>
+        </div>
+        <Badge variant={variant}>{metric}</Badge>
+      </div>
+      <p className="mt-3 truncate text-sm text-muted-foreground">{detail}</p>
     </div>
   );
 }
