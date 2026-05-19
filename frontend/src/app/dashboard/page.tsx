@@ -145,6 +145,7 @@ export default function DashboardPage() {
   const [historyByScan, setHistoryByScan] = useState<Record<string, ScanHistory[]>>({});
   const [monitoredScans, setMonitoredScans] = useState<Record<string, boolean>>({});
   const [queuedAction, setQueuedAction] = useState<string | null>(null);
+  const [actionProgress, setActionProgress] = useState<Record<string, number>>({});
 
   const loadDashboard = useCallback(async (activeToken: string) => {
     setError("");
@@ -234,6 +235,7 @@ export default function DashboardPage() {
     if (!token) return;
     setError("");
     setNotice("");
+    startProgress(`scan-${scanId}`, 12);
     setRunningScanId(scanId);
     setScans((current) =>
       current.map((scan) =>
@@ -247,8 +249,10 @@ export default function DashboardPage() {
         current.map((scan) => (scan.id === scanId ? response.scan : scan)),
       );
       setExpandedScanId(scanId);
+      finishProgress(`scan-${scanId}`);
       setNotice("Safe scan completed and results were refreshed.");
     } catch (err) {
+      clearProgress(`scan-${scanId}`);
       setError(err instanceof Error ? err.message : "Safe scan failed");
       await loadDashboard(token);
     } finally {
@@ -279,12 +283,15 @@ export default function DashboardPage() {
     if (!token) return;
     setError("");
     setNotice("");
+    startProgress(`subdomains-${scanId}`, 10);
     setQueuedAction(`subdomains-${scanId}`);
     try {
       await discoverSubdomains(token, scanId);
+      setProgress(`subdomains-${scanId}`, 25);
       setNotice("Subdomain discovery queued. The graph will refresh as soon as the worker finishes.");
       scheduleAttackSurfaceRefresh(scanId);
     } catch (err) {
+      clearProgress(`subdomains-${scanId}`);
       setError(err instanceof Error ? err.message : "Unable to queue subdomain discovery");
       setQueuedAction(null);
     }
@@ -294,12 +301,15 @@ export default function DashboardPage() {
     if (!token) return;
     setError("");
     setNotice("");
+    startProgress(`wordpress-${scanId}`, 10);
     setQueuedAction(`wordpress-${scanId}`);
     try {
       await runWordPressIntel(token, scanId);
+      setProgress(`wordpress-${scanId}`, 25);
       setNotice("WordPress check queued. Results refresh can take up to 30 seconds on slow sites.");
       scheduleDashboardRefresh(`wordpress-${scanId}`);
     } catch (err) {
+      clearProgress(`wordpress-${scanId}`);
       setError(err instanceof Error ? err.message : "Unable to queue WordPress intelligence");
       setQueuedAction(null);
     }
@@ -309,9 +319,11 @@ export default function DashboardPage() {
     if (!token) return;
     setError("");
     setNotice("");
+    startProgress(`monitoring-${scanId}`, 25);
     setQueuedAction(`monitoring-${scanId}`);
     try {
       const schedule = await createMonitoring(token, { scan_id: scanId, frequency: "daily" });
+      finishProgress(`monitoring-${scanId}`);
       setMonitoredScans((current) => ({ ...current, [scanId]: true }));
       setNotice(
         schedule.already_exists
@@ -319,6 +331,7 @@ export default function DashboardPage() {
           : "Daily monitoring is now enabled for this scan.",
       );
     } catch (err) {
+      clearProgress(`monitoring-${scanId}`);
       setError(err instanceof Error ? err.message : "Unable to create monitoring schedule");
     } finally {
       setQueuedAction(null);
@@ -326,29 +339,37 @@ export default function DashboardPage() {
   }
 
   function scheduleAttackSurfaceRefresh(scanId: string) {
+    const actionKey = `subdomains-${scanId}`;
+    const progressMarks = [45, 75, 100];
     [2500, 7000, 14000].forEach((delay, index, delays) => {
       window.setTimeout(() => {
         void refreshAttackSurface(scanId)
           .then(() => {
+            setProgress(actionKey, progressMarks[index]);
             if (index === delays.length - 1) {
-              setQueuedAction((current) => (current === `subdomains-${scanId}` ? null : current));
+              finishProgress(actionKey);
+              setQueuedAction((current) => (current === actionKey ? null : current));
             }
           })
           .catch((err) => {
+            clearProgress(actionKey);
             setError(err instanceof Error ? err.message : "Unable to refresh attack surface data");
-            setQueuedAction((current) => (current === `subdomains-${scanId}` ? null : current));
+            setQueuedAction((current) => (current === actionKey ? null : current));
           });
       }, delay);
     });
   }
 
   function scheduleDashboardRefresh(actionKey: string) {
+    const progressMarks = [50, 80, 100];
     [5000, 15000, 30000].forEach((delay, index, delays) => {
       window.setTimeout(() => {
         if (!token) return;
         void loadDashboard(token)
           .then(() => {
+            setProgress(actionKey, progressMarks[index]);
             if (index === delays.length - 1) {
+              finishProgress(actionKey);
               setQueuedAction((current) => (current === actionKey ? null : current));
               setNotice((current) =>
                 current.includes("WordPress check queued")
@@ -358,10 +379,32 @@ export default function DashboardPage() {
             }
           })
           .catch((err) => {
+            clearProgress(actionKey);
             setError(err instanceof Error ? err.message : "Unable to refresh dashboard data");
             setQueuedAction((current) => (current === actionKey ? null : current));
           });
       }, delay);
+    });
+  }
+
+  function startProgress(actionKey: string, value: number) {
+    setActionProgress((current) => ({ ...current, [actionKey]: value }));
+  }
+
+  function setProgress(actionKey: string, value: number) {
+    setActionProgress((current) => ({ ...current, [actionKey]: Math.max(current[actionKey] ?? 0, value) }));
+  }
+
+  function finishProgress(actionKey: string) {
+    setActionProgress((current) => ({ ...current, [actionKey]: 100 }));
+    window.setTimeout(() => clearProgress(actionKey), 1200);
+  }
+
+  function clearProgress(actionKey: string) {
+    setActionProgress((current) => {
+      const next = { ...current };
+      delete next[actionKey];
+      return next;
     });
   }
 
@@ -653,6 +696,7 @@ export default function DashboardPage() {
                           running={runningScanId === scan.id}
                           exporting={exportingScanId === scan.id}
                           queuedAction={queuedAction}
+                          actionProgress={actionProgress}
                           subdomains={subdomainsByScan[scan.id] ?? []}
                           graph={graphsByScan[scan.id]}
                           history={historyByScan[scan.id] ?? []}
@@ -807,6 +851,7 @@ function ScanCard(props: {
   running: boolean;
   exporting: boolean;
   queuedAction: string | null;
+  actionProgress: Record<string, number>;
   subdomains: Subdomain[];
   graph?: AttackSurfaceGraph;
   history: ScanHistory[];
@@ -824,6 +869,7 @@ function ScanCard(props: {
   const topSeverity = getTopSeverity(findings);
   const score = props.scan.score ?? getScore(results);
   const grade = props.scan.grade ?? getGrade(results);
+  const activeProgress = getActiveProgress(props.scan.id, props.actionProgress);
 
   return (
     <div className="min-w-0 rounded-lg border border-border bg-card/70 p-4 shadow-sm backdrop-blur transition hover:border-primary/35 hover:shadow-glow">
@@ -845,19 +891,19 @@ function ScanCard(props: {
           </Button>
           <Button variant="outline" size="sm" onClick={props.onRun} disabled={props.running}>
             <Radar className="h-4 w-4" />
-            {props.running ? "Running" : "Run safe"}
+            {props.running ? `${props.actionProgress[`scan-${props.scan.id}`] ?? 0}%` : "Run safe"}
           </Button>
           <Button variant="ghost" size="sm" onClick={props.onDiscover} disabled={props.queuedAction === `subdomains-${props.scan.id}`}>
             <Network className="h-4 w-4" />
-            {props.queuedAction === `subdomains-${props.scan.id}` ? "Queued" : "Discover"}
+            {props.queuedAction === `subdomains-${props.scan.id}` ? `${props.actionProgress[`subdomains-${props.scan.id}`] ?? 0}%` : "Discover"}
           </Button>
           <Button variant="ghost" size="sm" onClick={props.onWordPressIntel} disabled={props.queuedAction === `wordpress-${props.scan.id}`}>
             <Globe2 className="h-4 w-4" />
-            {props.queuedAction === `wordpress-${props.scan.id}` ? "Checking" : "WP check"}
+            {props.queuedAction === `wordpress-${props.scan.id}` ? `${props.actionProgress[`wordpress-${props.scan.id}`] ?? 0}%` : "WP check"}
           </Button>
           <Button variant="ghost" size="sm" onClick={props.onMonitor} disabled={props.monitored || props.queuedAction === `monitoring-${props.scan.id}`}>
             <CalendarClock className="h-4 w-4" />
-            {props.monitored ? "Monitored" : props.queuedAction === `monitoring-${props.scan.id}` ? "Saving" : "Monitor"}
+            {props.monitored ? "Monitored" : props.queuedAction === `monitoring-${props.scan.id}` ? `${props.actionProgress[`monitoring-${props.scan.id}`] ?? 0}%` : "Monitor"}
           </Button>
           <Button variant="ghost" size="sm" onClick={props.onCopy} disabled={!results}>
             <Clipboard className="h-4 w-4" />
@@ -869,12 +915,27 @@ function ScanCard(props: {
           </Button>
         </div>
       </div>
+      {activeProgress ? <ActionProgressBar label={activeProgress.label} percent={activeProgress.percent} /> : null}
       {props.expanded ? (
         <div className="mt-4 space-y-4">
           <AttackSurfacePanel subdomains={props.subdomains} graph={props.graph} history={props.history} />
           {results ? <ScanResults results={results} findings={findings} /> : <EmptyInline />}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function ActionProgressBar({ label, percent }: { label: string; percent: number }) {
+  return (
+    <div className="mt-4 rounded-md border border-primary/25 bg-primary/10 p-3">
+      <div className="flex items-center justify-between gap-3 text-xs">
+        <span className="font-medium text-primary">{label}</span>
+        <span className="font-mono text-primary">{percent}%</span>
+      </div>
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-background/70">
+        <div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${percent}%` }} />
+      </div>
     </div>
   );
 }
@@ -1410,6 +1471,21 @@ function getScore(results: Record<string, unknown> | null) {
 function getGrade(results: Record<string, unknown> | null) {
   const grade = isRecord(results?.security_score) ? results.security_score.grade : null;
   return typeof grade === "string" ? grade : null;
+}
+
+function getActiveProgress(scanId: string, progress: Record<string, number>) {
+  const actions = [
+    [`scan-${scanId}`, "Safe scan running"],
+    [`subdomains-${scanId}`, "Discovering subdomains"],
+    [`wordpress-${scanId}`, "Checking WordPress signals"],
+    [`monitoring-${scanId}`, "Saving monitoring schedule"],
+  ] as const;
+  for (const [key, label] of actions) {
+    if (progress[key] !== undefined) {
+      return { label, percent: progress[key] };
+    }
+  }
+  return null;
 }
 
 function scoreToGrade(score: number) {
